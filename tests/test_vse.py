@@ -306,7 +306,11 @@ def test_cloud():
     wait(a, a.do_login({"src": "dav", "url": f"http://{h}/dav/", "user": "já", "password": "tajné"}))
     assert a.do_mkdir({"src": "dav", "path": "", "name": "Moje věci"}) == "Moje věci" and "Moje věci" in a.do_folders({"src": "dav"})["dirs"]
     assert a.do_folders({"src": "dav", "path": "Moje věci"})["dirs"] == []
+    seen, orig = [], photos.read
+    photos.read = lambda b: (seen.append(len(a.db.photos())), orig(b))[1]
     msg = wait(a, a.do_scan({"src": "od", "path": "Fotky"}))
+    photos.read = orig
+    assert seen and min(seen) == 2 and a.job["part"], ("fotky s časem mají být vidět ještě před čtením EXIF", seen)
     assert "3, z toho s polohou: 2" in msg, msg
     ph = {p[0]: p for p in a.db.photos()}
     assert ph["od:p1"][2:5] == (W, 49.2, -16.6), ph       # OneDrive údaje nedal, jsou z EXIF přes novou adresu a větší kus
@@ -346,6 +350,14 @@ def test_cloud():
         wait(c2, c2.do_sync({"src": sid}))
         wait(a, a.do_sync({"src": sid}))
         assert a.db.day(D + 31) and a.db.day(D), "změny z druhého počítače"
+    # nepovedené procházení: složka zůstane vybraná a dosavadní fotky taky
+    keep, orig = len(a.db.photos()), a.svc["pc"].photos
+    a.svc["pc"].photos = lambda *x: (_ for _ in ()).throw(cloud.CloudError("výpadek"))
+    a.do_scan({"src": "pc", "path": "Obrázky"})
+    while a.job["on"]:
+        time.sleep(.01)
+    a.svc["pc"].photos = orig
+    assert a.job["error"] == "výpadek" and a.do_state({})["folders"]["pc"] == "Obrázky" and len(a.db.photos()) == keep
     # velký soubor jde po částech
     big = os.urandom(12_000_000)
     b.svc["od"].upload("X/Y", "big.db", big)

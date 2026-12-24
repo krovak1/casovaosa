@@ -1,6 +1,6 @@
 # Maintainer: Marek Chromý <marekchromy@seznam.cz>
 pkgname=casova-osa
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="Časová osa – historie polohy den po dni"
 arch=('any')

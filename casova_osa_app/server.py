@@ -98,11 +98,18 @@ class Core:
         return msg + (f" Přeskočeno souborů: {len(bad)} ({bad[0]})" if bad else "")
 
     def scan(self, src, path, j):
-        items, sk = photos.scan_local(path, j, self.cancel) if src == "local" else photos.scan_cloud(self.svc[src], path, j, self.cancel)
+        config.update(folders={**config.load()["folders"], src: path})      # hned, aby šlo přerušené procházení dokončit přes Aktualizovat
+        def early(found):
+            """Fotky se ukážou hned, čas a poloha ze souborů se doplní potom."""
+            if found and not self.db.photo_counts().get(src):
+                if self.db.get("demo"):
+                    self.db.wipe()
+                self.db.set_photos(src, found)
+                j["part"] = 1
+        items, sk = photos.scan_local(path, j, self.cancel) if src == "local" else photos.scan_cloud(self.svc[src], path, j, self.cancel, early)
         if self.db.get("demo"):
             self.db.wipe()
         self.db.set_photos(src, items)
-        config.update(folders={**config.load()["folders"], src: path})
         g = sum(p["la"] is not None for p in items)
         return f"Fotek a videí: {len(items)}, z toho s polohou: {g}." + (f" Přeskočeno bez data nebo snímků obrazovky: {sk}." if sk else "") + (f" Nepodařilo se přečíst: {j['bad']}, zkuste Aktualizovat." if j.get("bad") else "")
 

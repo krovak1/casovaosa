@@ -1,5 +1,11 @@
 # Změny
 
+## 1.0.2
+- Fotky jsou vidět hned po nalezení, čas a poloha se doplní potom
+- Fotka bez GPS se na mapě ukáže tam, kde jste podle historie v tu chvíli byli
+- Když fotky polohu nemají, otevře se místo prázdné mapy mřížka
+- Vybraná složka s fotkami zůstane vybraná, i když se procházení přeruší
+
 ## 1.0.1
 - OneDrive: čas a poloha fotek se čtou přímo ze souborů, protože je OneDrive u osobních účtů často nevrací
 - pCloud: opravené velké náhledy

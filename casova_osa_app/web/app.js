@@ -12,6 +12,8 @@ async function loadAll() {
   for (const p of S.photos) { const d = Math.floor(p.w / DAY); (S.byDay.get(d) || S.byDay.set(d, []).get(d)).push(p); }
   for (const [d, s] of S.days) s.photoOnly = s.v.some(v => v.g === 2);
   buildPlaces();
+  /* fotka bez GPS patří tam, kde jsem v tu chvíli podle historie byl */
+  for (const p of S.photos) if (p.la == null) { const v = S.days.get(Math.floor(p.w / DAY))?.v.find(v => v.g !== 2 && p.w >= v.s && p.w <= v.e); if (v) { p.la = v.la; p.lo = v.lo; } }
 }
 
 /* Stejné místo se pozná podle ID, jinak podle vzdálenosti do 120 m. */
@@ -100,9 +102,11 @@ async function watch(id) {
   const b = $("#jobbar"), T = {import: "Načítám historii", scan: "Procházím fotky", login: "Čekám na přihlášení v prohlížeči", sync: "Synchronizuji databázi", dav: "Připojuji server"};
   b.innerHTML = `<div class="row"><b class="grow"></b><button class="ib" aria-label="Zrušit" data-tip="Zrušit">${ic("x")}</button></div><div class="muted"></div><div class="prog"><i></i></div>`;
   $("button", b).onclick = () => api("cancel");
+  let part = 0;
   for (;;) {
     const j = await api("job");
     if (j.id !== id) break;
+    if (j.on && j.part && !part) { part = 1; await loadAll(); if ($("#modal").hidden) go(S.page); toast("Fotky už tu jsou. Čas a poloha se ještě doplňují."); }
     if (!j.on) {
       jobSeen = id; b.hidden = true;
       if (j.error && j.kind === "login") loginFailed(j.error); else if (j.error) toast(j.error, true); else { await loadAll(); if (!$("#modal").hidden) closeModal(); go(S.page); toast(j.msg); }
@@ -321,11 +325,12 @@ function photosPage(main) {
     main.innerHTML = `<h1>Fotky</h1><div class="empty"><h1>Připojte svoje fotky</h1><p class="muted">Vyberte složku na OneDrivu, pCloudu nebo v počítači. Fotky se samy zařadí ke dnům a na mapu.</p><button class="btn pri" style="margin:auto">${ic("cloud")}Vybrat fotky</button></div>`;
     $("button", main).onclick = () => go("cloud"); return;
   }
-  const ys = [...new Set(S.photos.map(p => dt(p.w).getUTCFullYear()))].sort((a, b) => b - a), v = S.phView || "map", y = ys.includes(S.phYear) || S.phYear === "all" ? S.phYear : v === "map" ? "all" : ys[0];
+  const ys = [...new Set(S.photos.map(p => dt(p.w).getUTCFullYear()))].sort((a, b) => b - a), v = S.phView || (S.photos.some(p => p.la != null) ? "map" : "grid"), y = ys.includes(S.phYear) || S.phYear === "all" ? S.phYear : v === "map" ? "all" : ys[0];
   const ps = S.photos.filter(p => (y === "all" && v === "map") || dt(p.w).getUTCFullYear() === (y === "all" ? ys[0] : y)), loc = ps.filter(p => p.la != null);
   main.innerHTML = `<div class="row"><h1>Fotky</h1><span class="muted grow">${pl(ps.length, "fotka", "fotky", "fotek")}${v === "map" ? `, na mapě ${nf(loc.length)}` : ""}</span><button class="chip ${v === "map" ? "on" : ""}" data-v="map">Mapa</button><button class="chip ${v === "grid" ? "on" : ""}" data-v="grid">Mřížka</button></div>
     <div class="row">${v === "map" ? `<button class="chip ${y === "all" ? "on" : ""}" data-y="all">Vše</button>` : ""}${ys.map(x => `<button class="chip ${x === y || (y === "all" && v !== "map" && x === ys[0]) ? "on" : ""}" data-y="${x}">${x}</button>`).join("")}</div>
     ${offClouds().length ? `<div class="card row warn"><span class="grow">Některé fotky jsou v cloudu ${esc(offClouds().join(" a "))}, který tu není připojený. Bez něj se nezobrazí.</span><button class="btn pri" data-con>Připojit</button></div>` : ""}
+    ${v === "map" && !loc.length ? `<div class="card">Tyhle fotky zatím nemají polohu, proto na mapě nejsou. Najdete je v Mřížce. Polohu doplní <b>Cloud › Fotky › Aktualizovat</b>, nejlépe na počítači.</div>` : ""}
     ${v === "map" ? '<div class="grow" style="min-height:0"><div class="mapbox"><div class="map"></div></div></div>' : '<div class="scroll"></div>'}`;
   const con = $("[data-con]", main); if (con) con.onclick = () => go("cloud");
   $$("[data-v]", main).forEach(b => b.onclick = () => { S.phView = b.dataset.v; go("photos"); }); $$("[data-y]", main).forEach(b => b.onclick = () => { S.phYear = b.dataset.y === "all" ? "all" : +b.dataset.y; go("photos"); });
@@ -347,7 +352,7 @@ function cloudPage(main) {
   const cnt = k => n(k) ? `<br><span class="muted">${pl(n(k), "fotka", "fotky", "fotek")}</span>` : "";
   const card = (k, c) => `<section class="card" data-src="${k}"><div class="svc">${tile(k === "dav" ? "server" : "cloud")}<div class="grow"><b>${c.title}</b><span class="muted">${c.on ? esc(c.user || "připojeno") : k === "dav" ? "Nextcloud, NAS nebo jiný server" : "nepřipojeno"}</span></div>${c.on ? '<button class="btn" data-out>Odpojit</button>' : '<button class="btn pri" data-in>Připojit</button>'}</div>
     ${c.on ? `<div class="kv"><span class="grow full">Databáze: <b>/${esc(c.dir)}</b><br><span class="muted">synchronizováno: ${ago(c.last)}</span></span><button class="btn" data-dir>${ic("folder")}Vybrat složku</button><button class="btn" data-sync>${ic("sync")}Synchronizovat</button></div>
-    ${c.photos ? `<div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[k] != null ? "/" + st.folders[k] : "složka nevybrána")}</b>${cnt(k)}</span>${st.folders[k] != null ? `<button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}<button class="btn" data-pick>${ic("folder")}Vybrat složku</button></div>` : ""}` : `<div class="muted">${k === "dav" ? "Jen pro databázi, fotky zůstávají na OneDrivu a pCloudu." : "Přihlásíte se v prohlížeči. Aplikace heslo nikdy neuvidí."}</div>${PHONE && k !== "dav" ? `<div class="kv" style="margin-top:10px"><span class="grow muted">Když to přes prohlížeč nevyjde</span><button class="btn" data-app>Přihlásit v aplikaci</button></div>` : ""}`}</section>`;
+    ${c.photos ? `<div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[k] != null ? "/" + st.folders[k] : n(k) ? "seznam z jiného zařízení" : "složka nevybrána")}</b>${cnt(k)}</span>${st.folders[k] != null ? `<button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}<button class="btn" data-pick>${ic("folder")}Vybrat složku</button></div>` : ""}` : `<div class="muted">${k === "dav" ? "Jen pro databázi, fotky zůstávají na OneDrivu a pCloudu." : "Přihlásíte se v prohlížeči. Aplikace heslo nikdy neuvidí."}</div>${PHONE && k !== "dav" ? `<div class="kv" style="margin-top:10px"><span class="grow muted">Když to přes prohlížeč nevyjde</span><button class="btn" data-app>Přihlásit v aplikaci</button></div>` : ""}`}</section>`;
   main.innerHTML = `<h1>Cloud</h1><div class="scroll"><div class="cards">
     <section class="card wide"><div class="svc">${tile("db")}<div class="grow"><b>Databáze ve vašem cloudu</b><span class="muted">Celá historie je v souboru casovaosa.db. Počítač i telefon ho čtou ze stejné složky a změny se sloučí.</span></div></div>
       <div class="kv"><span class="grow">Synchronizovat samo po každé změně</span>${ddHtml("auto", AUTO, auto, "Synchronizovat samo")}</div></section>

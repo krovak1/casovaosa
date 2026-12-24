@@ -119,13 +119,14 @@ def finish(items):
     return out, skipped
 
 
-def scan_cloud(svc, path, status, cancel):
+def scan_cloud(svc, path, status, cancel, early=lambda items: None):
     """Projde složku v cloudu. status je slovník pro průběh {found, done}."""
     def tick():
         status["found"] = status.get("found", 0) + 1
     items = list(svc.photos(path, tick, cancel))
     if not items:
         raise geo.FormatError("V téhle složce ani jejích podsložkách nejsou žádné fotky.")
+    early(named(svc, items))
     need = [p for p in items if p.get("head") and not p["video"] and not is_screenshot(p["name"])]
     if need:
         cf = CACHE / f"exif-{svc.id}.json"
@@ -167,10 +168,12 @@ def scan_cloud(svc, path, status, cancel):
             raise geo.FormatError(f"Spojení s cloudem vypadlo ({errors[-1]}). Hotová část je uložená, dejte Aktualizovat a naváže se.")
         status["bad"] = len(errors)
     out, skipped = finish(items)
-    for p in out:
-        p["id"] = f"{svc.id}:{p['id']}"
-        p.pop("url", None)
-    return out, skipped
+    return named(svc, None, out), skipped
+
+
+def named(svc, items, out=None):
+    out = finish(items)[0] if out is None else out
+    return [{**{k: v for k, v in p.items() if k != "url"}, "id": f"{svc.id}:{p['id']}"} for p in out]
 
 
 def scan_local(path, status, cancel):
