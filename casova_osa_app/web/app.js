@@ -126,7 +126,7 @@ const importFiles = guard(async () => { const e = !S.days.size; const r = await 
 window.nativeJob = id => guard(watch)(id);          // soubor přišel do telefonu přes Sdílet
 /* tiché uložení do cloudu po změně: když z cloudu přibyla data, okno se obnoví */
 setInterval(async () => {
-  try { const j = await api("job"); if (j.quiet && !j.on && j.id !== jobSeen) { jobSeen = j.id; if (j.error) toast("Synchronizace: " + j.error, true); else if (/dnů/.test(j.msg)) { await loadAll(); if ($("#modal").hidden && !$(".mday.full,.mday.pick")) go(S.page); } else { S.state = await api("state"); if (S.page === "cloud" && $("#modal").hidden) go("cloud"); } } } catch { /* aplikace se zavírá */ }
+  try { const j = await api("job"); if (j.quiet && !j.on && j.id !== jobSeen) { jobSeen = j.id; if (j.error) toast("Synchronizace: " + j.error, true); else if (/dnů|fotek/.test(j.msg)) { await loadAll(); if ($("#modal").hidden && !$(".mday.full,.mday.pick")) go(S.page); } else { S.state = await api("state"); if (S.page === "cloud" && $("#modal").hidden) go("cloud"); } } } catch { /* aplikace se zavírá */ }
 }, 10000);
 
 /* ---------------------------------------------------------------- den po dni */
@@ -314,6 +314,8 @@ function placesPage(main) {
 }
 
 /* ---------------------------------------------------------------- fotky */
+/* fotky přišly s databází z jiného zařízení, ale jejich cloud tu není připojený */
+const offClouds = () => Object.entries(S.state.cloud || {}).filter(([k, c]) => !c.on && S.state.counts[k]).map(([, c]) => c.title);
 function photosPage(main) {
   if (!S.photos.length) {
     main.innerHTML = `<h1>Fotky</h1><div class="empty"><h1>Připojte svoje fotky</h1><p class="muted">Vyberte složku na OneDrivu, pCloudu nebo v počítači. Fotky se samy zařadí ke dnům a na mapu.</p><button class="btn pri" style="margin:auto">${ic("cloud")}Vybrat fotky</button></div>`;
@@ -323,7 +325,9 @@ function photosPage(main) {
   const ps = S.photos.filter(p => (y === "all" && v === "map") || dt(p.w).getUTCFullYear() === (y === "all" ? ys[0] : y)), loc = ps.filter(p => p.la != null);
   main.innerHTML = `<div class="row"><h1>Fotky</h1><span class="muted grow">${pl(ps.length, "fotka", "fotky", "fotek")}${v === "map" ? `, na mapě ${nf(loc.length)}` : ""}</span><button class="chip ${v === "map" ? "on" : ""}" data-v="map">Mapa</button><button class="chip ${v === "grid" ? "on" : ""}" data-v="grid">Mřížka</button></div>
     <div class="row">${v === "map" ? `<button class="chip ${y === "all" ? "on" : ""}" data-y="all">Vše</button>` : ""}${ys.map(x => `<button class="chip ${x === y || (y === "all" && v !== "map" && x === ys[0]) ? "on" : ""}" data-y="${x}">${x}</button>`).join("")}</div>
+    ${offClouds().length ? `<div class="card row warn"><span class="grow">Některé fotky jsou v cloudu ${esc(offClouds().join(" a "))}, který tu není připojený. Bez něj se nezobrazí.</span><button class="btn pri" data-con>Připojit</button></div>` : ""}
     ${v === "map" ? '<div class="grow" style="min-height:0"><div class="mapbox"><div class="map"></div></div></div>' : '<div class="scroll"></div>'}`;
+  const con = $("[data-con]", main); if (con) con.onclick = () => go("cloud");
   $$("[data-v]", main).forEach(b => b.onclick = () => { S.phView = b.dataset.v; go("photos"); }); $$("[data-y]", main).forEach(b => b.onclick = () => { S.phYear = b.dataset.y === "all" ? "all" : +b.dataset.y; go("photos"); });
   if (v === "map") {
     const map = newMap($(".map", main)); stopPage = () => map.remove(); map.invalidateSize();

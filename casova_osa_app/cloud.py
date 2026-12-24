@@ -119,6 +119,10 @@ def browser_login(make_url, port, open_url, cancel, timeout=300):
     return got, srv.server_port
 
 
+def is_image(b):
+    return b[:3] == b"\xff\xd8\xff" or b[:4] in (b"\x89PNG", b"GIF8") or b[8:12] == b"WEBP"
+
+
 class Service:
     has_photos = True
 
@@ -133,6 +137,21 @@ class Service:
     def _save(self, acc):
         self.acc = acc
         write_private(self.file, json.dumps(acc))
+
+    def head(self, p, n):
+        """Prvních n bajtů fotky. Adresa ze seznamu platí asi hodinu, pak se vyžádá nová."""
+        for k in range(4):
+            try:
+                u = p.get("url") if k == 0 else None
+                return request(u or self.file_url(p["ref"]), headers={"Range": f"bytes=0-{n - 1}"}, limit=n)[0]
+            except CloudError as e:
+                if k == 3 or e.code == 401 and not p.get("url"):
+                    raise
+                if e.code in (0, 429, 500, 502, 503, 504):
+                    time.sleep(min(20, int(e.retry) if str(e.retry).isdigit() else 2 ** k))
+
+    def original(self, ref):
+        return request(self.file_url(ref), limit=60_000_000, timeout=120)[0]
 
     def logged(self):
         return bool(self.acc)
@@ -215,8 +234,12 @@ class OneDrive(Service):
         return sorted((i["name"] for i in self._pages(self._p(path) + "/children?$top=500&$select=name,folder") if "folder" in i), key=str.lower)
 
     def photos(self, path, tick, cancel):
-        """Všechny fotky a videa pod složkou. OneDrive vrací čas i polohu rovnou, nic se nestahuje."""
-        todo, sel = [self.api(self._p(path) + "?$select=id")["id"]], "$top=200&$select=id,name,folder,file,photo,location,webUrl"
+        """Všechny fotky a videa pod složkou.
+
+        OneDrive u osobních účtů často vrací photo i location prázdné (0, 0). Kde údaj chybí, přečte se ze začátku souboru (head).
+        Bez $select, jen tak seznam obsahuje i adresy ke stažení.
+        """
+        todo, sel = [self.api(self._p(path) + "?$select=id")["id"]], "$top=200"
         while todo:
             for i in self._pages(f"/me/drive/items/{todo.pop()}/children?{sel}"):
                 if cancel.is_set():
@@ -228,21 +251,36 @@ class OneDrive(Service):
                 if mime.startswith(("image/", "video/")):
                     loc = i.get("location") or {}
                     tick()
-                    yield {"id": i["id"], "name": i["name"], "video": mime.startswith("video/"), "taken": (i.get("photo") or {}).get("takenDateTime"),
-                           "la": loc.get("latitude"), "lo": loc.get("longitude"), "ref": {"id": i["id"], "web": i.get("webUrl")}}
+                    la, lo, taken = loc.get("latitude"), loc.get("longitude"), (i.get("photo") or {}).get("takenDateTime")
+                    if not la and not lo:
+                        la = lo = None
+                    yield {"id": i["id"], "name": i["name"], "video": mime.startswith("video/"), "taken": taken, "la": la, "lo": lo,
+                           "ref": {"id": i["id"], "web": i.get("webUrl"), "hash": ((i.get("file") or {}).get("hashes") or {}).get("quickXorHash") or i.get("cTag") or ""},
+                           "head": not taken or la is None, "url": i.get("@microsoft.graph.downloadUrl")}
+
+    def file_url(self, ref):
+        u = self.api(f"/me/drive/items/{ref['id']}").get("@microsoft.graph.downloadUrl")
+        if not u:
+            raise CloudError("Soubor nejde stáhnout.", 404)
+        return u
 
     def thumb(self, ref, big):
-        want = "c1600x1600" if big else "c400x400"
+        want, std = ("c1600x1600", ("large", "medium")) if big else ("c400x400", ("medium", "large", "small"))
         for q in (f"?select={want}", ""):
             try:
                 v = (self.api(f"/me/drive/items/{ref['id']}/thumbnails{q}").get("value") or [{}])[0]
             except CloudError as e:
-                if e.code in (400, 404) and q:
-                    continue
-                raise
-            t = v.get(want) or v.get("large" if big else "medium")
-            if t:
-                return request(t["url"], limit=30_000_000)[0]
+                if e.code == 401:
+                    raise
+                continue
+            for k in (want, *std):
+                if (v.get(k) or {}).get("url"):
+                    try:
+                        b = request(v[k]["url"], limit=30_000_000)[0]
+                    except CloudError:
+                        continue
+                    if is_image(b):
+                        return b
         raise CloudError("Náhled není k dispozici.", 404)
 
     # -- soubor databáze
@@ -340,17 +378,17 @@ class PCloud(Service):
                     yield {"id": str(i["fileid"]), "name": i["name"], "video": i["category"] == 2, "taken": None, "la": None, "lo": None,
                            "ref": {"id": i["fileid"], "hash": str(i.get("hash", ""))}, "head": True}
 
+    def file_url(self, ref):
+        return self._link(ref["id"])
+
     def _link(self, fileid):
         d = self.api("getfilelink", fileid=fileid)
         return f"{PC_SCHEME}://{d['hosts'][0]}{d['path']}"
 
-    def head(self, ref, n=262144):
-        return request(self._link(ref["id"]), headers={"Range": f"bytes=0-{n - 1}"}, limit=n)[0]
-
     def thumb(self, ref, big):
-        body = urllib.parse.urlencode({"access_token": self.acc.get("token", ""), "fileid": ref["id"], "size": "1600x1600" if big else "400x400"}).encode()
-        b, h = request(f"{PC_SCHEME}://{self.acc.get('host', PC_HOSTS[0])}/getthumb", body, limit=30_000_000)
-        if not (h.get("Content-Type") or "").startswith("image/"):
+        body = urllib.parse.urlencode({"access_token": self.acc.get("token", ""), "fileid": ref["id"], "size": "1600x1024" if big else "400x400"}).encode()      # pCloud: výška nejvýš 1024
+        b, _ = request(f"{PC_SCHEME}://{self.acc.get('host', PC_HOSTS[0])}/getthumb", body, limit=30_000_000)
+        if not is_image(b):
             raise CloudError("Náhled není k dispozici.", 404)
         return b
 

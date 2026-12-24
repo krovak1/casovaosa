@@ -164,7 +164,7 @@ function lightbox(ps, i) {
     const p = ps[i];
     const m = modal(`<div class="lb"><button class="ib" data-p aria-label="Předchozí" ${i ? "" : "disabled"}>${ic("left")}</button><img alt="${esc(p.name)}" src="${esc(photoUrl(p.id, !p.video))}"><button class="ib" data-x2 aria-label="Další" ${i < ps.length - 1 ? "" : "disabled"}>${ic("right")}</button>
       <div class="cap"><b>${esc(fmt(p.w, D.long))} v ${hm(p.w)}</b><span>${esc(p.name)} · ${i + 1} z ${ps.length}</span><button class="btn" data-d>${ic("day")}Zobrazit den</button>${p.src === "demo" ? "" : `<button class="btn" data-o>${ic("open")}${p.src === "local" ? "Otevřít soubor" : p.src === "phone" ? "Otevřít v telefonu" : p.src === "od" ? "Otevřít v OneDrivu" : "Otevřít pCloud"}</button>`}</div><button class="ib x" data-c aria-label="Zavřít">${ic("x")}</button></div>`);
-    $("img", m).onerror = e => { e.target.onerror = null; e.target.replaceWith(Object.assign(document.createElement("div"), {textContent: "Náhled není k dispozici."})); };
+    $("img", m).onerror = e => { e.target.onerror = null; const d = Object.assign(document.createElement("div"), {className: "noimg", textContent: "Zjišťuji, proč se fotka nenačetla…"}); e.target.replaceWith(d); api("photoerror", {id: p.id, big: !p.video}).then(t => d.textContent = t || "Náhled není k dispozici.", x => d.textContent = x.message); };
     $("[data-p]", m).onclick = () => { i--; show(); }; $("[data-x2]", m).onclick = () => { i++; show(); };
     $("[data-c]", m).onclick = closeModal; $("[data-d]", m).onclick = () => { closeModal(); goDay(Math.floor(p.w / DAY), p.w); };
     let x0 = null; const lb = $(".lb", m);

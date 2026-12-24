@@ -4,6 +4,7 @@ import json
 import os
 import re
 import struct
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import geo
@@ -33,20 +34,33 @@ def is_screenshot(name):
 
 def exif(b):
     """Ze začátku souboru vrátí (místní čas | None, la | None, lo | None)."""
-    i = b.find(b"Exif\0\0")
+    return read(b)[:3]
+
+
+def read(b):
+    """Jako exif(), navíc jestli údaje pokračují za koncem přečtené části a vyplatí se přečíst víc."""
+    i, short = b.find(b"Exif\0\0"), False
     while i >= 0:
         r = _tiff(b[i + 6:])
         if r:
             return r
         i = b.find(b"Exif\0\0", i + 6)
-    return (_tiff(b) if b[:4] in (b"II*\0", b"MM\0*") else None) or (None, None, None)
+    if b[:4] in (b"II*\0", b"MM\0*"):
+        r = _tiff(b)
+        if r:
+            return r
+    if b[:2] == b"\xff\xd8":
+        short = b"\xff\xda" not in b           # obrazová data ještě nezačala
+    elif b[4:8] == b"ftyp":
+        short = True                            # HEIC mívá EXIF až dál v souboru
+    return None, None, None, short
 
 
 def _tiff(t):
     en = {b"II": "<", b"MM": ">"}.get(t[:2])
     if not en or len(t) < 8:
         return None
-    size = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+    size, short = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}, []
 
     def ifd(o):
         out = {}
@@ -59,6 +73,8 @@ def _tiff(t):
                     continue
                 q = p + 8 if ln <= 4 else struct.unpack_from(en + "I", t, p + 8)[0]
                 if q + ln > len(t):
+                    if tag in (1, 2, 3, 4, 0x9003, 0x9004, 0x0132):
+                        short.append(tag)
                     continue
                 if typ == 2:
                     out[tag] = t[q:q + n].split(b"\0")[0].decode("latin-1")
@@ -68,7 +84,7 @@ def _tiff(t):
                     v = struct.unpack_from(en + "II" * n, t, q)
                     out[tag] = [v[x] / v[x + 1] if v[x + 1] else 0 for x in range(0, 2 * n, 2)]
         except struct.error:
-            pass
+            short.append(o)
         return out
     a = ifd(struct.unpack_from(en + "I", t, 4)[0])
     e = ifd(a[0x8769]) if isinstance(a.get(0x8769), int) else {}
@@ -78,7 +94,7 @@ def _tiff(t):
     if isinstance(g.get(2), list) and isinstance(g.get(4), list) and len(g[2]) == 3 == len(g[4]):
         la, lo = (x[0] + x[1] / 60 + x[2] / 3600 for x in (g[2], g[4]))
         la, lo = geo._ok(-la if g.get(1) == "S" else la, -lo if g.get(3) == "W" else lo) or (None, None)
-    return w, la, lo
+    return w, la, lo, bool(short)
 
 
 def finish(items):
@@ -108,6 +124,8 @@ def scan_cloud(svc, path, status, cancel):
     def tick():
         status["found"] = status.get("found", 0) + 1
     items = list(svc.photos(path, tick, cancel))
+    if not items:
+        raise geo.FormatError("V téhle složce ani jejích podsložkách nejsou žádné fotky.")
     need = [p for p in items if p.get("head") and not p["video"] and not is_screenshot(p["name"])]
     if need:
         cf = CACHE / f"exif-{svc.id}.json"
@@ -115,28 +133,43 @@ def scan_cloud(svc, path, status, cancel):
             cache = json.loads(cf.read_text())
         except (OSError, ValueError):
             cache = {}
-        errors = []
+        errors, lock = [], threading.Lock()
+
+        def lost():
+            """Spojení je nejspíš pryč: chyb je hodně a převažují."""
+            return len(errors) >= 50 and len(errors) * 3 > status.get("done", 0)
 
         def one(p):
             k = f"{p['ref']['id']}:{p['ref'].get('hash', '')}"
-            if k not in cache and not cancel.is_set() and len(errors) < 50:
+            if k not in cache and not cancel.is_set() and not lost():
                 try:
-                    cache[k] = exif(svc.head(p["ref"]))
+                    r = read(svc.head(p, 24576))        # obvykle stačí začátek, větší kus jen když údaje nejsou celé
+                    if r[3]:
+                        r = read(svc.head(p, 262144))
+                    cache[k] = r[:3]
                 except Exception as e:          # jedna vadná fotka nesmí zastavit ostatní
                     errors.append(e)
-            p["w"], p["la"], p["lo"] = cache.get(k) or (None, None, None)
-            status["done"] = status.get("done", 0) + 1
+            w, la, lo = cache.get(k) or (None, None, None)
+            p["w"] = w or p.get("w")
+            if la is not None:
+                p["la"], p["lo"] = la, lo
+            with lock:
+                status["done"] = status.get("done", 0) + 1
+                if status["done"] % 500 == 0:          # přerušené procházení příště naváže
+                    write_private(cf, json.dumps(dict(cache)))
         status["read"] = len(need)
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(one, need))
         write_private(cf, json.dumps(cache))
         if cancel.is_set():
             raise geo.FormatError("Zrušeno.")
-        if len(errors) >= 50:                    # radši nechat dosavadní fotky, než je přepsat neúplným seznamem
-            raise errors[-1]
+        if lost():                    # radši nechat dosavadní fotky, než je přepsat neúplným seznamem
+            raise geo.FormatError(f"Spojení s cloudem vypadlo ({errors[-1]}). Hotová část je uložená, dejte Aktualizovat a naváže se.")
+        status["bad"] = len(errors)
     out, skipped = finish(items)
     for p in out:
         p["id"] = f"{svc.id}:{p['id']}"
+        p.pop("url", None)
     return out, skipped
 
 

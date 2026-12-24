@@ -104,7 +104,7 @@ class Core:
         self.db.set_photos(src, items)
         config.update(folders={**config.load()["folders"], src: path})
         g = sum(p["la"] is not None for p in items)
-        return f"Fotek a videí: {len(items)}, z toho s polohou: {g}." + (f" Přeskočeno bez data nebo snímků obrazovky: {sk}." if sk else "")
+        return f"Fotek a videí: {len(items)}, z toho s polohou: {g}." + (f" Přeskočeno bez data nebo snímků obrazovky: {sk}." if sk else "") + (f" Nepodařilo se přečíst: {j['bad']}, zkuste Aktualizovat." if j.get("bad") else "")
 
     def sync(self, sid):
         """Stáhne databázi z cloudu, pokud ji mezitím změnil jiný počítač, sloučí ji a nahraje zpátky."""
@@ -120,10 +120,11 @@ class Core:
             if not rev and not self.db.sums():
                 raise cloud.CloudError("V této složce databáze není a v aplikaci zatím nejsou žádná data.")
             need = not rev or self.db.get("dirty", 0) > (self.db.get("synced-" + sid) or 0)
-            if rev and rev != self.db.get("rev-" + sid):
+            fresh = bool(rev) and rev != self.db.get("rev-" + sid)
+            if fresh:
                 tmp.write_bytes(s.download(path))
                 n = self.db.merge_file(tmp)
-                if n:
+                if n or self.db.pics:
                     self.db.touch()             # ostatní připojené cloudy tyhle dny ještě nemají
             start = time.time()
             if need:
@@ -135,7 +136,7 @@ class Core:
             self.db.set("last-" + sid, time.time())
         finally:
             tmp.unlink(missing_ok=True)
-        return f"Databáze je synchronizovaná, cloud: {s.title}." + (f" Z cloudu přibylo nebo se změnilo dnů: {n}." if n else "")
+        return f"Databáze je synchronizovaná, cloud: {s.title}." + (f" Z cloudu přibylo nebo se změnilo dnů: {n}." if n else "") + (" Seznam fotek je aktualizovaný." if fresh and self.db.pics else "")
 
     # -- fotky
     def image(self, pid, big):
@@ -150,11 +151,31 @@ class Core:
         if p["src"] == "local":
             b = self.local_thumb and self.local_thumb(p["ref"]["path"], 1600 if big else 400)
         else:
-            b = self.svc[p["src"]].thumb(p["ref"], big)
+            s = self.svc[p["src"]]
+            if not s.logged():
+                raise cloud.CloudError(f"Tahle fotka je uložená v cloudu {s.title}, který tu není připojený. Připojte ho v části Cloud.", 401)
+            try:
+                b = s.thumb(p["ref"], big)
+            except cloud.CloudError as e:
+                if e.code == 401 or p["video"]:
+                    raise
+                b = self.shrink(s.original(p["ref"]), big)       # cloud náhled nemá: zmenšit originál
         if b:
             t = f.with_suffix("." + secrets.token_hex(4))
             t.write_bytes(b)
             t.replace(f)
+        return b
+
+    def shrink(self, data, big):
+        fd, tmp = tempfile.mkstemp(dir=config.CACHE)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            b = self.local_thumb and self.local_thumb(tmp, 1600 if big else 400)
+        finally:
+            os.unlink(tmp)
+        if not b:
+            raise cloud.CloudError("Formát téhle fotky neumí aplikace zobrazit.", 404)
         return b
 
     # -- volání z okna
@@ -170,6 +191,13 @@ class Core:
         s.update(version=config.VERSION, demo=bool(self.db.get("demo")), counts=self.db.photo_counts(),
                  cloud={k: {"title": v.title, "on": v.logged(), "user": v.acc.get("user", ""), "last": self.db.get("last-" + k), "photos": v.has_photos, "dir": config.db_dir(k)} for k, v in self.svc.items()})
         return s
+
+    def do_photoerror(self, a):
+        """Proč se fotka neukázala."""
+        try:
+            return "" if self.image(a["id"], bool(a.get("big"))) else "Náhled není k dispozici."
+        except (cloud.CloudError, OSError) as e:
+            return str(e)
 
     def do_job(self, a):
         return self.job

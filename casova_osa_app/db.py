@@ -139,7 +139,7 @@ class DB:
             try:
                 self.c.backup(dst)
                 with dst:
-                    dst.execute("DELETE FROM photos WHERE src='local'")
+                    dst.execute("DELETE FROM photos WHERE src IN ('local','phone')")
                     dst.execute("DELETE FROM meta")
                 dst.execute("VACUUM")
             finally:
@@ -151,7 +151,7 @@ class DB:
             if f.read(16) != b"SQLite format 3\0":
                 raise geo.FormatError("Soubor není databáze Časové osy.")
         o = sqlite3.connect(f"file:{str(path).replace('?', '%3f').replace('#', '%23')}?mode=ro", uri=True)
-        n = 0
+        n = self.pics = 0           # pics: kolik cloudů má novější seznam fotek
         try:
             with self.lock, self.c:
                 for d, data, upd in o.execute("SELECT d,data,upd FROM days"):
@@ -173,10 +173,13 @@ class DB:
                         n += 1
                 for row in o.execute("SELECT key,la,lo,name,addr,upd FROM places"):
                     self.c.execute("INSERT INTO places VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET name=excluded.name,addr=excluded.addr,upd=excluded.upd WHERE excluded.upd>places.upd", row)
-                have = {s for (s,) in self.c.execute("SELECT DISTINCT src FROM photos")}
-                for row in o.execute("SELECT id,src,w,la,lo,name,ref,video,upd FROM photos WHERE src!='local'").fetchall():
-                    if row[1] not in have:
-                        self.c.execute("INSERT OR IGNORE INTO photos VALUES(?,?,?,?,?,?,?,?,?)", row)
+                # u každého cloudu platí novější procházení fotek
+                have = dict(self.c.execute("SELECT src,MAX(upd) FROM photos GROUP BY src"))
+                for src, upd in o.execute("SELECT src,MAX(upd) FROM photos WHERE src NOT IN ('local','phone','demo') GROUP BY src").fetchall():
+                    if upd > have.get(src, 0):
+                        self.c.execute("DELETE FROM photos WHERE src=?", (src,))
+                        self.c.executemany("INSERT OR REPLACE INTO photos VALUES(?,?,?,?,?,?,?,?,?)", o.execute("SELECT id,src,w,la,lo,name,ref,video,upd FROM photos WHERE src=?", (src,)))
+                        self.pics += 1
                 self._photo_days()
         except (sqlite3.DatabaseError, KeyError, TypeError, ValueError) as e:
             raise geo.FormatError("Databázi se nepodařilo přečíst.") from e

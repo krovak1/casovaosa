@@ -93,7 +93,7 @@ def test_trasa():
     assert "A &amp; B" in out and out.count("<trkpt") == 9
 
 
-def jpeg(en="<"):
+def jpeg(en="<", pad=0):
     """Nejmenší JPEG s časem a GPS v EXIF."""
     def ent(tag, typ, n, v):
         return struct.pack(en + "HHI", tag, typ, n) + (v if isinstance(v, bytes) else struct.pack(en + "I", v)).ljust(4, b"\0")
@@ -101,10 +101,10 @@ def jpeg(en="<"):
     H = lambda n: struct.pack(en + "H", n)  # noqa: E731
     o0, oe = 8, 8 + 2 + 24 + 4
     og = oe + 2 + 12 + 4
-    data = og + 2 + 48 + 4
+    data = og + 2 + 48 + 4 + pad      # pad: rozsáhlé poznámky výrobce před údaji
     t = (b"II*\0" if en == "<" else b"MM\0*") + struct.pack(en + "I", o0) + H(2) + ent(0x8769, 4, 1, oe) + ent(0x8825, 4, 1, og) + b"\0" * 4
     t += H(1) + ent(0x9003, 2, 20, data) + b"\0" * 4
-    t += H(4) + ent(1, 2, 2, b"N\0") + ent(2, 5, 3, data + 20) + ent(3, 2, 2, b"W\0") + ent(4, 5, 3, data + 44) + b"\0" * 4
+    t += H(4) + ent(1, 2, 2, b"N\0") + ent(2, 5, 3, data + 20) + ent(3, 2, 2, b"W\0") + ent(4, 5, 3, data + 44) + b"\0" * 4 + b"\0" * pad
     t += b"2024:05:12 14:30:00\0" + rat(49, 12, 0) + rat(16, 36, 0)
     return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(t) + 8) + b"Exif\0\0" + t + b"\xff\xd9"
 
@@ -163,6 +163,8 @@ class Fake(BaseHTTPRequestHandler):
         self.hits.append((self.command, p))
         if p.startswith("/dav"):
             return self.dav(p[4:].strip("/"), body)
+        if p == "/dl/stara":
+            return self.js({"error": {"code": "unauthenticated"}}, 401)
         if p.startswith("/dl/"):
             assert "Authorization" not in self.headers, "token nesmí odejít na adresu souboru"
             b = self.files[p[4:]][0]
@@ -181,8 +183,13 @@ class Fake(BaseHTTPRequestHandler):
             if p == "/me/drive/items/F/children":
                 if q.get("page"):
                     return self.js({"value": [{"id": "p2", "name": "IMG_20240512_150000.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {}}, {"id": "t", "name": "a.txt", "file": {"mimeType": "text/plain"}}]})
-                return self.js({"value": [{"id": "p1", "name": "DSC1.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {"takenDateTime": "2024-05-12T12:30:00Z"}, "location": {"latitude": 49.15, "longitude": 16.65}, "webUrl": "https://onedrive.live.com/x"}],
+                return self.js({"value": [{"id": "p1", "name": "DSC1.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {}, "location": {"altitude": 0, "latitude": 0, "longitude": 0}, "webUrl": "https://onedrive.live.com/x", "@microsoft.graph.downloadUrl": host + "/dl/stara"},
+                                          {"id": "p3", "name": "DSC3.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {"takenDateTime": "2024-05-12T12:30:00Z"}, "location": {"latitude": 49.15, "longitude": 16.65}}],
                                 "@odata.nextLink": f"{host}/graph/me/drive/items/F/children?page=2"})
+            if p in ("/me/drive/items/p1", "/me/drive/items/p2"):
+                return self.js({"id": p[-2:], "@microsoft.graph.downloadUrl": f"{host}/dl/{'odfoto' if p[-1] == '1' else 'bezexif'}"})
+            if "/items/p2/thumbnails" in p:
+                return self.js({"value": []})
             if "/thumbnails" in p:
                 return self.js({"value": [{"c400x400": {"url": host + "/dl/thumb"}}]})
             assert p.startswith("/me/drive/root"), p
@@ -219,7 +226,10 @@ class Fake(BaseHTTPRequestHandler):
         if m == "getfilelink":
             return self.js({"result": 0, "hosts": [host[7:]], "path": "/dl/" + urllib.parse.quote(a["fileid"])})
         if m == "getthumb":
-            return self.raw(b"\xff\xd8pc", "image/jpeg")
+            x, y = map(int, a["size"].split("x"))
+            if not (16 <= x <= 2048 and 16 <= y <= 1024 and (x % 4 == 0 or x % 5 == 0) and (y % 4 == 0 or y % 5 == 0)):
+                return self.js({"result": 1015, "error": "Invalid thumb size"})
+            return self.raw(b"\xff\xd8\xffpc", "image/jpeg")
         if m == "listfolder":
             return self.js({"result": 0, "metadata": {"contents": [{"isfolder": True, "name": "2024", "contents": [{"fileid": "foto", "name": "DSC2.jpg", "category": 1, "hash": 5}]}, {"fileid": "nic", "name": "b.pdf", "category": 4}]}})
         return self.js({"result": 1, "error": m})
@@ -268,7 +278,7 @@ def test_cloud():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     h = f"127.0.0.1:{srv.server_port}"
     cloud.GRAPH, cloud.PC_SCHEME = f"http://{h}/graph", "http"
-    Fake.files.update({"thumb": (b"\xff\xd8od", "1"), "foto": (jpeg() + b"\0" * 400000, "1")})
+    Fake.files.update({"thumb": (b"\xff\xd8\xffod", "1"), "foto": (jpeg() + b"\0" * 400000, "1"), "odfoto": (jpeg(pad=60000) + b"\0" * 400000, "1"), "bezexif": (b"\xff\xd8\xff\xda" + b"x" * 50000, "1")})
     Fake.dirs.add("Fotky")
 
     def core(db):
@@ -297,11 +307,20 @@ def test_cloud():
     assert a.do_mkdir({"src": "dav", "path": "", "name": "Moje věci"}) == "Moje věci" and "Moje věci" in a.do_folders({"src": "dav"})["dirs"]
     assert a.do_folders({"src": "dav", "path": "Moje věci"})["dirs"] == []
     msg = wait(a, a.do_scan({"src": "od", "path": "Fotky"}))
-    assert "2, z toho s polohou: 1" in msg, msg
+    assert "3, z toho s polohou: 2" in msg, msg
+    ph = {p[0]: p for p in a.db.photos()}
+    assert ph["od:p1"][2:5] == (W, 49.2, -16.6), ph       # OneDrive údaje nedal, jsou z EXIF přes novou adresu a větší kus
     msg = wait(a, a.do_scan({"src": "pc", "path": "Foto"}))
     ph = {p[0]: p for p in a.db.photos()}
     assert "1, z toho s polohou: 1" in msg and ph["pc:foto"][2:5] == (W, 49.2, -16.6), (msg, ph)
-    assert a.image("od:p1", False) == b"\xff\xd8od" and a.image("pc:foto", False) == b"\xff\xd8pc" and a.image("x", False) is None
+    assert a.image("od:p1", False) == b"\xff\xd8\xffod" and a.image("pc:foto", False) == b"\xff\xd8\xffpc" == a.image("pc:foto", True) and a.image("x", False) is None
+    a.local_thumb = lambda path, size: b"\xff\xd8\xffmaly" if Path(path).stat().st_size == 50004 else None
+    assert a.image("od:p2", True) == b"\xff\xd8\xffmaly", "bez náhledu se zmenší originál"
+    acc, a.svc["pc"].acc = a.svc["pc"].acc, {}
+    for f in server.THUMBS.iterdir():
+        f.unlink()
+    assert "není připojený" in a.do_photoerror({"id": "pc:foto"}) and a.do_photoerror({"id": "od:p1"}) == ""
+    a.svc["pc"].acc = acc
     a.do_name({"key": "A", "la": 49.2, "lo": 16.6, "name": "Doma"})
     for sid in ("od", "pc", "dav"):
         a.do_dbdir({"src": sid, "path": f"/Vlastní {sid}/data/"})
@@ -320,7 +339,7 @@ def test_cloud():
         assert a.do_folders({"src": sid, "path": f"Vlastní {sid}/data", "db": True})["db"]
         assert "Z cloudu" in wait(c2, c2.do_sync({"src": sid}))
         assert Fake.ver[0] == n, "kdo jen stáhl, nemá co nahrávat"
-        assert c2.db.day(D) == a.db.day(D) and c2.db.names()[0]["name"] == "Doma" and len(c2.db.photos()) == 3
+        assert c2.db.day(D) == a.db.day(D) and c2.db.names()[0]["name"] == "Doma" and len(c2.db.photos()) == 4
         new = json.loads(json.dumps(android).replace("2024-05-1", "2024-06-1"))
         (TMP / "android.json").write_text(json.dumps(new))
         wait(c2, c2.do_import({}))
