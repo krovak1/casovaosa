@@ -105,7 +105,7 @@ async function watch(id) {
     if (j.id !== id) break;
     if (!j.on) {
       jobSeen = id; b.hidden = true;
-      if (j.error) toast(j.error, true); else { await loadAll(); if (!$("#modal").hidden) closeModal(); go(S.page); toast(j.msg); }
+      if (j.error && j.kind === "login") loginFailed(j.error); else if (j.error) toast(j.error, true); else { await loadAll(); if (!$("#modal").hidden) closeModal(); go(S.page); toast(j.msg); }
       return;
     }
     $("b", b).textContent = T[j.kind]; $("button", b).hidden = !["scan", "login"].includes(j.kind);
@@ -116,6 +116,11 @@ async function watch(id) {
     await new Promise(r => setTimeout(r, 300));
   }
   b.hidden = true;
+}
+/* Chyba přihlášení zůstane na obrazovce, dokud ji uživatel nezavře: vrací se k ní až z prohlížeče. */
+function loginFailed(text) {
+  const m = modal(`<div class="dlg" role="dialog"><h2 style="margin:0">Přihlášení se nepovedlo</h2><div style="user-select:text;overflow-wrap:anywhere">${esc(text)}</div>${PHONE ? '<div class="muted">V části Cloud zkuste „Přihlásit v aplikaci“, to prohlížeč nepotřebuje.</div>' : ""}<div class="row" style="justify-content:flex-end"><button class="btn pri" data-n>Rozumím</button></div></div>`);
+  $("[data-n]", m).onclick = () => { closeModal(); go("cloud"); };
 }
 const importFiles = guard(async () => { const e = !S.days.size; const r = await api("import"); if (r) { if (e || S.state.demo) S.day = null; await follow(r); } });
 window.nativeJob = id => guard(watch)(id);          // soubor přišel do telefonu přes Sdílet
@@ -338,7 +343,7 @@ function cloudPage(main) {
   const cnt = k => n(k) ? `<br><span class="muted">${pl(n(k), "fotka", "fotky", "fotek")}</span>` : "";
   const card = (k, c) => `<section class="card" data-src="${k}"><div class="svc">${tile(k === "dav" ? "server" : "cloud")}<div class="grow"><b>${c.title}</b><span class="muted">${c.on ? esc(c.user || "připojeno") : k === "dav" ? "Nextcloud, NAS nebo jiný server" : "nepřipojeno"}</span></div>${c.on ? '<button class="btn" data-out>Odpojit</button>' : '<button class="btn pri" data-in>Připojit</button>'}</div>
     ${c.on ? `<div class="kv"><span class="grow full">Databáze: <b>/${esc(c.dir)}</b><br><span class="muted">synchronizováno: ${ago(c.last)}</span></span><button class="btn" data-dir>${ic("folder")}Vybrat složku</button><button class="btn" data-sync>${ic("sync")}Synchronizovat</button></div>
-    ${c.photos ? `<div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[k] != null ? "/" + st.folders[k] : "složka nevybrána")}</b>${cnt(k)}</span>${st.folders[k] != null ? `<button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}<button class="btn" data-pick>${ic("folder")}Vybrat složku</button></div>` : ""}` : `<div class="muted">${k === "dav" ? "Jen pro databázi, fotky zůstávají na OneDrivu a pCloudu." : "Přihlásíte se v prohlížeči. Aplikace heslo nikdy neuvidí."}</div>`}</section>`;
+    ${c.photos ? `<div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[k] != null ? "/" + st.folders[k] : "složka nevybrána")}</b>${cnt(k)}</span>${st.folders[k] != null ? `<button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}<button class="btn" data-pick>${ic("folder")}Vybrat složku</button></div>` : ""}` : `<div class="muted">${k === "dav" ? "Jen pro databázi, fotky zůstávají na OneDrivu a pCloudu." : "Přihlásíte se v prohlížeči. Aplikace heslo nikdy neuvidí."}</div>${PHONE && k !== "dav" ? `<div class="kv" style="margin-top:10px"><span class="grow muted">Když to přes prohlížeč nevyjde</span><button class="btn" data-app>Přihlásit v aplikaci</button></div>` : ""}`}</section>`;
   main.innerHTML = `<h1>Cloud</h1><div class="scroll"><div class="cards">
     <section class="card wide"><div class="svc">${tile("db")}<div class="grow"><b>Databáze ve vašem cloudu</b><span class="muted">Celá historie je v souboru casovaosa.db. Počítač i telefon ho čtou ze stejné složky a změny se sloučí.</span></div></div>
       <div class="kv"><span class="grow">Synchronizovat samo po každé změně</span>${ddHtml("auto", AUTO, auto, "Synchronizovat samo")}</div></section>
@@ -347,7 +352,7 @@ function cloudPage(main) {
   const re = async () => { await loadAll(); go("cloud"); };
   $$("[data-src]", main).forEach(c => {
     const k = c.dataset.src, on = (s, f) => { const b = $(`[data-${s}]`, c); if (b) b.onclick = guard(f); };
-    on("in", async () => k === "dav" ? davLogin() : follow(await api("login", {src: k}))); on("out", async () => { await api("logout", {src: k}); await re(); });
+    on("in", async () => k === "dav" ? davLogin() : follow(await api("login", {src: k}))); on("app", async () => follow(await api("login", {src: k, app: true}))); on("out", async () => { await api("logout", {src: k}); await re(); });
     on("sync", async () => follow(await api("sync", {src: k}))); on("re", async () => follow(await api("scan", {src: k, path: st.folders[k]})));
     on("un", async () => { await api("unscan", {src: k}); await re(); });
     on("pick", async () => k === L_.key ? follow(await api("scan", {src: k})) : browse(k, "", {title: "Složka s fotkami", use: "Použít tuto složku", root: "Použít celý disk", pick: async path => follow(await api("scan", {src: k, path}))}));
@@ -399,5 +404,5 @@ function settingsPage(main) {
 }
 
 (async () => {
-  try { await loadAll(); wasSmall = small(); go("day"); window.READY = "ok " + S.state.version; const j = await api("job"); if (j.on && !j.quiet) await guard(watch)(j.id); } catch (e) { toast(e.message, true); }
+  try { await loadAll(); wasSmall = small(); go("day"); window.READY = "ok " + S.state.version; const j = await api("job"); if (j.on && !j.quiet) await guard(watch)(j.id); else if (PHONE && j.kind === "login" && j.error && !j.on) loginFailed(j.error); } catch (e) { toast(e.message, true); }
 })();
