@@ -25,6 +25,6 @@ Každý další export se přidá k tomu, co už v databázi je.
 Data jsou jen v počítači, případně ve vlastním cloudu. Žádné služby ani API Google. OpenStreetMap dostává žádosti o výřezy mapy a na vyžádání souřadnice místa kvůli adrese.
 
 ## Sestavení
-`build.sh` vytvoří DEB, RPM a balíček pro Arch, `build.bat` program a instalátor pro Windows. Testy: `python3 tests/test_vse.py`.
+`vse.sh` (Windows `vse.bat`) nahraje změny a zveřejní vydání. `build.sh` vytvoří DEB, RPM a balíček pro Arch, `build.bat` program a instalátor pro Windows. Testy: `python3 tests/test_vse.py`.
 
 Licence GPL-3.0-or-later. Mapa používá Leaflet (BSD-2-Clause), data © přispěvatelé OpenStreetMap.
