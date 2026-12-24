@@ -1,0 +1,77 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  PYTHONUTF8: "1"
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    env: { QTWEBENGINE_DISABLE_SANDBOX: "1", LIBGL_ALWAYS_SOFTWARE: "1" }
+    steps:
+      - run: dnf install -y rpm-build dpkg python3 tar gzip findutils xorg-x11-server-Xvfb
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_vse.py
+      - run: bash build.sh
+      - name: Zkouška nainstalovaného balíčku
+        run: |
+          dnf install -y ./dist/*.rpm
+          timeout 120 xvfb-run -a casova-osa --selftest
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "dist/*" }
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm base-devel python git
+      - uses: actions/checkout@v4
+      - run: |
+          useradd -m builder && chown -R builder .
+          su builder -c "bash build.sh"
+      - uses: actions/upload-artifact@v4
+        with: { name: arch, path: "dist/*.pkg.tar.zst" }
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install PyQt6 PyQt6-WebEngine pyinstaller
+      - run: python tests/test_vse.py
+      - name: NSIS
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - shell: cmd
+        run: build.bat
+      - name: Zkouška sestaveného programu
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\CasovaOsa\CasovaOsa.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "program neskoncil" }
+          if ($p.ExitCode) { throw "selftest: $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+  release:
+    needs: [linux, arch, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          body: |
+            - **Fedora:** `sudo dnf install ./casova-osa-*.rpm`
+            - **Debian, Ubuntu:** `sudo apt install ./casova-osa_*.deb`
+            - **Arch, Manjaro:** `sudo pacman -U casova-osa-*.pkg.tar.zst`
+            - **Windows 10/11:** `CasovaOsa-*-setup.exe`, nebo bez instalace `CasovaOsa-*-portable.zip`

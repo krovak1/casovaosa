@@ -1,0 +1,30 @@
+# Časová osa
+
+Kde jsem byl den po dni, na mapě OpenStreetMap a s vlastními fotkami. Pro Linux a Windows.
+
+![Statistiky na ukázkových datech](docs/statistiky.png)
+
+## Co umí
+- **Den po dni:** kalendář, trasa podle dopravy, přehrávání dne, fotky na trase, tento den v minulosti, export do GPX
+- **Místa:** kdy jsem kde byl naposledy, všechny návštěvy, vlastní názvy, adresy z OpenStreetMap
+- **Fotky:** na mapě i v mřížce, z OneDrivu, pCloudu nebo ze složky v počítači
+- **Statistiky:** po letech, měsících, dnech v týdnu a hodinách, doprava, čas doma a v práci, rekordy
+- **Cloud:** databáze `casovaosa.db` ve složce, kterou si vyberete na OneDrivu, pCloudu nebo vlastním serveru (WebDAV). Počítače i [telefon](https://github.com/krovak1/casovaosa-android) si změny slučují
+
+## Spuštění
+- **Fedora:** `sudo dnf install ./casova-osa-*.rpm`
+- **Debian, Ubuntu:** `sudo apt install ./casova-osa_*.deb`
+- **Bez instalace:** `spustit.sh` na Linuxu, `spustit.bat` na Windows
+
+## Odkud vzít historii
+V telefonu s Androidem: Nastavení › Poloha › Služby určování polohy › Časová osa › Exportovat data. Na iPhonu: Google Mapy › profil › Nastavení › Osobní obsah. Soubor se načte v Nastavení aplikace. Umí i starší Takeout (`Records.json`, `2023_MAY.json` apod.), GPX a vlastní zálohu.
+
+Každý další export se přidá k tomu, co už v databázi je.
+
+## Soukromí
+Data jsou jen v počítači, případně ve vlastním cloudu. Žádné služby ani API Google. OpenStreetMap dostává žádosti o výřezy mapy a na vyžádání souřadnice místa kvůli adrese.
+
+## Sestavení
+`build.sh` vytvoří DEB, RPM a balíček pro Arch, `build.bat` program a instalátor pro Windows. Testy: `python3 tests/test_vse.py`.
+
+Licence GPL-3.0-or-later. Mapa používá Leaflet (BSD-2-Clause), data © přispěvatelé OpenStreetMap.

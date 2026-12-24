@@ -1,0 +1,399 @@
+"""Testy bez okna a bez internetu: python3 tests/test_vse.py"""
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp())
+os.environ["CASOVA_OSA_HOME"] = str(TMP / "a")
+os.environ["TZ"] = "Europe/Prague"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import time  # noqa: E402
+
+if hasattr(time, "tzset"):
+    time.tzset()
+from casova_osa_app import cloud, config, geo, photos, server  # noqa: E402
+from casova_osa_app.db import DB  # noqa: E402
+
+PRAGUE = geo.local_off(1715500000) == 7200       # na Windows závisí na nastavení počítače
+
+
+def put(name, x):
+    p = TMP / name
+    p.write_bytes(x if isinstance(x, bytes) else json.dumps(x).encode())
+    return str(p)
+
+
+D = 19855          # 12. 5. 2024
+android = {"semanticSegments": [
+    {"startTime": "2024-05-12T08:00:00.000+02:00", "endTime": "2024-05-12T10:00:00.000+02:00", "startTimeTimezoneUtcOffsetMinutes": 120,
+     "visit": {"hierarchyLevel": 0, "topCandidate": {"placeId": "A", "semanticType": "INFERRED_HOME", "placeLocation": {"latLng": "49.2000°, 16.6000°"}}}},
+    {"startTime": "2024-05-12T08:30:00.000+02:00", "endTime": "2024-05-12T09:00:00.000+02:00", "visit": {"hierarchyLevel": 1, "topCandidate": {"placeId": "X", "placeLocation": {"latLng": "49.2°, 16.6°"}}}},
+    {"startTime": "2024-05-12T10:00:00.000+02:00", "endTime": "2024-05-12T12:00:00.000+02:00", "timelinePath": [
+        {"point": "49.2000°, 16.6010°", "time": "2024-05-12T10:01:00.000+02:00"}, {"point": "49.1500°, 16.6500°", "time": "2024-05-12T10:30:00.000+02:00"}]},
+    {"startTime": "2024-05-12T10:00:00.000+02:00", "endTime": "2024-05-12T11:00:00.000+02:00",
+     "activity": {"start": {"latLng": "49.2000°, 16.6000°"}, "end": {"latLng": "49.1000°, 16.7000°"}, "distanceMeters": 15000, "topCandidate": {"type": "IN_PASSENGER_VEHICLE"}}},
+    {"startTime": "2024-05-12T23:00:00.000+02:00", "endTime": "2024-05-13T07:00:00.000+02:00", "visit": {"topCandidate": {"placeId": "A", "placeLocation": {"latLng": "49.2°, 16.6°"}}}}],
+    "rawSignals": [{"position": {"LatLng": "49.1200°, 16.6800°", "accuracyMeters": 12, "timestamp": "2024-05-12T10:45:00.000+02:00"}}, {"wifiScan": {}}]}
+ios = [{"startTime": "2024-05-12T08:00:00.000+02:00", "endTime": "2024-05-12T10:00:00.000+02:00", "visit": {"hierarchyLevel": "0", "topCandidate": {"placeID": "A", "semanticType": "Home", "placeLocation": "geo:49.200000,16.600000"}}},
+       {"startTime": "2024-05-12T10:00:00.000+02:00", "endTime": "2024-05-12T11:00:00.000+02:00", "activity": {"start": "geo:49.2,16.6", "end": "geo:49.1,16.7", "distanceMeters": "15000", "topCandidate": {"type": "in passenger vehicle"}}},
+       {"startTime": "2024-05-12T10:00:00.000+02:00", "endTime": "2024-05-12T12:00:00.000+02:00", "timelinePath": [{"point": "geo:49.150000,16.650000", "durationMinutesOffsetFromStartTime": "30"}]}]
+old = {"timelineObjects": [
+    {"placeVisit": {"location": {"latitudeE7": 492000000, "longitudeE7": 166000000, "placeId": "A", "name": "Můj dům", "address": "Ulice 1\nBrno", "semanticType": "TYPE_HOME"}, "duration": {"startTimestamp": "2024-05-12T06:00:00Z", "endTimestamp": "2024-05-12T08:00:00Z"}}},
+    {"activitySegment": {"startLocation": {"latitudeE7": 492000000, "longitudeE7": 166000000}, "endLocation": {"latitudeE7": 491000000, "longitudeE7": 167000000}, "duration": {"startTimestampMs": "1715500800000", "endTimestampMs": "1715504400000"}, "distance": 14000, "activityType": "IN_TRAIN", "waypointPath": {"waypoints": [{"latE7": 491500000, "lngE7": 166500000}]}}}]}
+recs = {"locations": [{"timestampMs": str(1715500800000 + i * 60000), "latitudeE7": 492000000 + (max(0, i - 30)) * 100000, "longitudeE7": 166000000, "accuracy": 15} for i in range(60)]}
+
+
+def test_formaty():
+    a = geo.parse(put("android.json", android))
+    assert set(a) == {D, D + 1}, a.keys()
+    s = a[D]["segs"]
+    assert [g["k"] for g in s] == ["v", "a", "v"], s
+    assert s[0]["s"] == D * 86400 + 8 * 3600 and s[0]["ty"] == "HOME" and s[1]["m"] == "car" and s[1]["km"] == 15.0
+    assert len(a[D]["pts"]) == 3
+    assert geo.summary(D, a[D])["km"] == 15.0 and geo.summary(D + 1, a[D + 1])["v"][0]["s"] == (D + 1) * 86400
+    i = geo.parse(put("ios.json", ios))[D]
+    assert i["segs"][0]["pid"] == "A" and i["segs"][1]["m"] == "car" and i["pts"][0][0] == D * 86400 + 10 * 3600 + 1800
+    if PRAGUE:
+        o = geo.parse(put("old.json", old))[D]
+        assert o["segs"][0]["nm"] == "Můj dům" and o["segs"][0]["s"] == s[0]["s"] and o["segs"][1]["m"] == "train" and len(o["pts"]) == 1
+        m = geo.merge(o, a[D])
+        assert len(m["segs"]) == 3 and m["segs"][0]["nm"] == "Můj dům" and m["segs"][1]["m"] == "car", m
+        assert geo.merge(m, json.loads(json.dumps(a[D]))) == m, "opakovaný import nesmí nic změnit"
+    r = geo.merge(None, geo.parse(put("Records.json", recs))[D])
+    assert [g["k"] for g in r["segs"]] == ["v", "a"] and r["segs"][0]["g"] == 1, r["segs"]
+    # cizina: čas v Tokiu zůstane místní i pro body bez správné zóny
+    jp = {"semanticSegments": [{"startTime": "2024-05-12T03:00:00+02:00", "endTime": "2024-05-12T05:00:00+02:00", "startTimeTimezoneUtcOffsetMinutes": 540, "visit": {"topCandidate": {"placeId": "T", "placeLocation": {"latLng": "35.6°, 139.7°"}}}},
+                               {"startTime": "2024-05-12T03:00:00+02:00", "endTime": "2024-05-12T05:00:00+02:00", "timelinePath": [{"point": "35.6°, 139.7°", "time": "2024-05-12T03:10:00+02:00"}]}]}
+    j = geo.parse(put("jp.json", jp))[D]
+    assert j["segs"][0]["s"] == D * 86400 + 36000 and j["pts"][0][0] == D * 86400 + 36600, j
+    g = b'<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>' + b"".join(b'<trkpt lat="%.4f" lon="16.6"><time>2024-05-12T%02d:%02d:00Z</time></trkpt>' % (49 + k * .002, 8 + k // 60, k % 60) for k in range(90)) + b"</trkseg></trk></gpx>"
+    x = geo.merge(None, geo.parse(put("t.gpx", g))[D])
+    assert x["segs"][0]["k"] == "a" and 18 < x["segs"][0]["km"] < 21
+    for bad in (b"{", b"[]", b'{"a":1}', b"\xff\xfe\x00", b"<gpx>", b'<!DOCTYPE a><gpx/>'):
+        try:
+            geo.parse(put("bad", bad))
+            raise AssertionError(bad)
+        except geo.FormatError:
+            pass
+
+
+def test_trasa():
+    rec = geo.merge(None, geo.parse(put("android.json", android))[D])
+    t = geo.track(D, rec)
+    assert [x["k"] for x in t] == ["v", "a", "v"] and len(t[1]["pts"]) == 5, t
+    ts = [p[0] for x in t for p in x["pts"]]
+    assert ts == sorted(ts) and ts[-1] == (D + 1) * 86400
+    out = geo.to_gpx(D, rec, lambda g: "A & B")
+    assert "A &amp; B" in out and out.count("<trkpt") == 9
+
+
+def jpeg(en="<"):
+    """Nejmenší JPEG s časem a GPS v EXIF."""
+    def ent(tag, typ, n, v):
+        return struct.pack(en + "HHI", tag, typ, n) + (v if isinstance(v, bytes) else struct.pack(en + "I", v)).ljust(4, b"\0")
+    rat = lambda *v: b"".join(struct.pack(en + "II", int(x * 1000), 1000) for x in v)  # noqa: E731
+    H = lambda n: struct.pack(en + "H", n)  # noqa: E731
+    o0, oe = 8, 8 + 2 + 24 + 4
+    og = oe + 2 + 12 + 4
+    data = og + 2 + 48 + 4
+    t = (b"II*\0" if en == "<" else b"MM\0*") + struct.pack(en + "I", o0) + H(2) + ent(0x8769, 4, 1, oe) + ent(0x8825, 4, 1, og) + b"\0" * 4
+    t += H(1) + ent(0x9003, 2, 20, data) + b"\0" * 4
+    t += H(4) + ent(1, 2, 2, b"N\0") + ent(2, 5, 3, data + 20) + ent(3, 2, 2, b"W\0") + ent(4, 5, 3, data + 44) + b"\0" * 4
+    t += b"2024:05:12 14:30:00\0" + rat(49, 12, 0) + rat(16, 36, 0)
+    return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(t) + 8) + b"Exif\0\0" + t + b"\xff\xd9"
+
+
+W = D * 86400 + 14 * 3600 + 1800
+
+
+def test_fotky():
+    for en in "<>":
+        assert photos.exif(jpeg(en)) == (W, 49.2, -16.6), photos.exif(jpeg(en))
+    assert photos.exif(b"\xff\xd8 nic") == (None, None, None) and photos.exif(b"Exif\0\0II*\0\xff\xff\xff\xff") == (None, None, None)
+    assert photos.from_name("IMG_20240512_143000.jpg") == W == photos.from_name("2024-05-12 14.30.00.jpg") == photos.from_name("20240512_143000(1).heic")
+    assert photos.from_name("IMG-20240512-WA0001.jpg") is None and photos.from_name("DSC01234.JPG") is None
+    if PRAGUE:
+        assert photos.from_name("PXL_20240512_123000123.jpg") == W
+    base = {"video": False, "la": None, "lo": None}
+    # OneDrive vydává místní čas za UTC -> pozná se to podle názvů
+    o, _ = photos.finish([{**base, "name": f"IMG_20240512_14300{i}.jpg", "taken": f"2024-05-12T14:30:0{i}Z"} for i in range(3)] + [{**base, "name": "DSC1.JPG", "taken": "2024-05-12T14:30:00Z"}])
+    assert o[3]["w"] == W
+    if PRAGUE:
+        o, sk = photos.finish([{**base, "name": "DSC1.JPG", "taken": "2024-05-12T12:30:00Z"}, {**base, "name": "Screenshot_20240512-143000.png"}, {**base, "name": "x.jpg"}])
+        assert o[0]["w"] == W and sk == 2
+
+
+class Fake(BaseHTTPRequestHandler):
+    """Napodobenina OneDrivu a pCloudu nad společným slovníkem souborů."""
+    files, dirs, ver, parts, hits = {}, {""}, [0], b"", []
+
+    def log_message(self, *a):
+        pass
+
+    def js(self, x, code=200):
+        b = json.dumps(x).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def raw(self, b, t="application/octet-stream"):
+        self.send_response(200)
+        self.send_header("Content-Type", t)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def save(self, p, b):
+        Fake.ver[0] += 1
+        self.files[p] = (b, f"v{Fake.ver[0]}")
+
+    def handle_all(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        u = urllib.parse.urlsplit(self.path)
+        p, host = urllib.parse.unquote(u.path), f"http://127.0.0.1:{self.server.server_port}"
+        q = dict(urllib.parse.parse_qsl(u.query))
+        self.hits.append((self.command, p))
+        if p.startswith("/dav"):
+            return self.dav(p[4:].strip("/"), body)
+        if p.startswith("/dl/"):
+            assert "Authorization" not in self.headers, "token nesmí odejít na adresu souboru"
+            b = self.files[p[4:]][0]
+            r = self.headers.get("Range")
+            return self.raw(b[:int(r.split("-")[1]) + 1] if r else b)
+        if p == "/up":
+            Fake.parts += body
+            tot = int(self.headers["Content-Range"].split("/")[1])
+            if len(Fake.parts) == tot:
+                self.save(q["p"], Fake.parts)
+                Fake.parts = b""
+            return self.js({}, 202)
+        if p.startswith("/graph/"):
+            assert self.headers["Authorization"] == "Bearer tok"
+            p = p[6:]
+            if p == "/me/drive/items/F/children":
+                if q.get("page"):
+                    return self.js({"value": [{"id": "p2", "name": "IMG_20240512_150000.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {}}, {"id": "t", "name": "a.txt", "file": {"mimeType": "text/plain"}}]})
+                return self.js({"value": [{"id": "p1", "name": "DSC1.jpg", "file": {"mimeType": "image/jpeg"}, "photo": {"takenDateTime": "2024-05-12T12:30:00Z"}, "location": {"latitude": 49.15, "longitude": 16.65}, "webUrl": "https://onedrive.live.com/x"}],
+                                "@odata.nextLink": f"{host}/graph/me/drive/items/F/children?page=2"})
+            if "/thumbnails" in p:
+                return self.js({"value": [{"c400x400": {"url": host + "/dl/thumb"}}]})
+            assert p.startswith("/me/drive/root"), p
+            path, _, op = p[len("/me/drive/root"):].lstrip(":").partition(":")
+            path = path.strip("/")
+            if not op and path == "children":
+                path, op = "", "/children"
+            if op == "/children" and self.command == "POST":
+                self.dirs.add((path + "/" + json.loads(body)["name"]).strip("/"))
+                return self.js({"id": "n"}, 201)
+            if op == "/children":
+                return self.js({"value": [{"name": d.split("/")[-1], "folder": {}} for d in self.dirs if d and d.rpartition("/")[0] == path]})
+            if op == "/content":
+                self.save(path, body)
+                return self.js({}, 201)
+            if op == "/createUploadSession":
+                return self.js({"uploadUrl": f"{host}/up?p={urllib.parse.quote(path)}"})
+            if path in self.files:
+                return self.js({"id": "f", "cTag": self.files[path][1], "@microsoft.graph.downloadUrl": f"{host}/dl/{urllib.parse.quote(path)}"})
+            return self.js({"id": "F"}) if path in self.dirs else self.js({"error": {"message": "itemNotFound"}}, 404)
+        m = p.strip("/")
+        a = {**q, **(dict(urllib.parse.parse_qsl(body.decode())) if m != "uploadfile" else {})}
+        assert a["access_token"] == "pt"
+        if m == "createfolderifnotexists":
+            self.dirs.add(a["path"].strip("/"))
+            return self.js({"result": 0, "metadata": {"folderid": sorted(self.dirs).index(a["path"].strip("/"))}})
+        if m == "uploadfile":
+            b = body.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]
+            self.save(sorted(self.dirs)[int(a["folderid"])] + "/" + a["filename"], b)
+            return self.js({"result": 0})
+        if m == "stat":
+            f = a["path"].strip("/")
+            return self.js({"result": 0, "metadata": {"fileid": f, "hash": self.files[f][1]}} if f in self.files else {"result": 2055, "error": "not found"})
+        if m == "getfilelink":
+            return self.js({"result": 0, "hosts": [host[7:]], "path": "/dl/" + urllib.parse.quote(a["fileid"])})
+        if m == "getthumb":
+            return self.raw(b"\xff\xd8pc", "image/jpeg")
+        if m == "listfolder":
+            return self.js({"result": 0, "metadata": {"contents": [{"isfolder": True, "name": "2024", "contents": [{"fileid": "foto", "name": "DSC2.jpg", "category": 1, "hash": 5}]}, {"fileid": "nic", "name": "b.pdf", "category": 4}]}})
+        return self.js({"result": 1, "error": m})
+
+    def dav(self, p, body):
+        import base64
+        if self.headers.get("Authorization") != "Basic " + base64.b64encode("já:tajné".encode()).decode():
+            return self.js({}, 401)
+        if self.command == "PROPFIND":
+            assert self.headers["Depth"] == "1"
+            kids = [d for d in self.dirs if d and d.rpartition("/")[0] == p]
+            x = "".join(f"<d:response><d:href>/dav/{urllib.parse.quote(d)}/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>" for d in [p] + kids)
+            return self.raw(f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">{x}<d:response><d:href>/dav/a.txt</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response></d:multistatus>'.encode(), "application/xml")
+        if self.command == "MKCOL":
+            if p in self.dirs:
+                return self.js({}, 405)
+            assert p.rpartition("/")[0] in self.dirs, "nadřazená složka musí existovat"
+            self.dirs.add(p)
+            return self.js({}, 201)
+        if self.command == "PUT":
+            self.save(p, body)
+            return self.js({}, 201)
+        if p not in self.files:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        b, v = self.files[p]
+        self.send_response(200)
+        self.send_header("ETag", v)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        return None if self.command == "HEAD" else self.wfile.write(b)
+
+    do_GET = do_POST = do_PUT = do_HEAD = do_PROPFIND = do_MKCOL = handle_all
+
+
+def wait(core, r):
+    while core.job["on"]:
+        time.sleep(.01)
+    assert core.job["id"] == r["job"] and core.job.get("ok"), core.job
+    return core.job["msg"]
+
+
+def test_cloud():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    h = f"127.0.0.1:{srv.server_port}"
+    cloud.GRAPH, cloud.PC_SCHEME = f"http://{h}/graph", "http"
+    Fake.files.update({"thumb": (b"\xff\xd8od", "1"), "foto": (jpeg() + b"\0" * 400000, "1")})
+    Fake.dirs.add("Fotky")
+
+    def core(db):
+        c = server.Core(pick=lambda k, n="": [str(TMP / "android.json")])
+        c.db = DB(TMP / db)
+        c.svc["od"].acc, c.svc["od"]._acc = {"refresh": "r", "user": "m"}, ("tok", time.time() + 999)
+        c.svc["dav"].acc = {"url": f"http://{h}/dav", "user": "já", "password": "tajné"}
+        c.svc["pc"].acc = {"token": "pt", "host": h, "user": "m"}
+        return c
+    put("android.json", android)
+    a, b = core("1.db"), core("2.db")
+    assert "2" in wait(a, a.do_import({}))
+    assert a.do_folders({"src": "od"}) == {"dirs": ["Fotky"], "db": False}
+    try:
+        a.svc["dav"].login(f"http://{h}/dav", "já", "spatne")
+        raise AssertionError
+    except cloud.CloudError as e:
+        assert "jméno nebo heslo" in str(e) and a.svc["dav"].acc["password"] == "tajné", "původní účet musí zůstat"
+    for u in ("http://example.com/dav", "ftp://x", "https://"):
+        try:
+            a.svc["dav"].login(u, "", "")
+            raise AssertionError(u)
+        except cloud.CloudError:
+            pass
+    wait(a, a.do_login({"src": "dav", "url": f"http://{h}/dav/", "user": "já", "password": "tajné"}))
+    assert a.do_mkdir({"src": "dav", "path": "", "name": "Moje věci"}) == "Moje věci" and "Moje věci" in a.do_folders({"src": "dav"})["dirs"]
+    assert a.do_folders({"src": "dav", "path": "Moje věci"})["dirs"] == []
+    msg = wait(a, a.do_scan({"src": "od", "path": "Fotky"}))
+    assert "2, z toho s polohou: 1" in msg, msg
+    msg = wait(a, a.do_scan({"src": "pc", "path": "Foto"}))
+    ph = {p[0]: p for p in a.db.photos()}
+    assert "1, z toho s polohou: 1" in msg and ph["pc:foto"][2:5] == (W, 49.2, -16.6), (msg, ph)
+    assert a.image("od:p1", False) == b"\xff\xd8od" and a.image("pc:foto", False) == b"\xff\xd8pc" and a.image("x", False) is None
+    a.do_name({"key": "A", "la": 49.2, "lo": 16.6, "name": "Doma"})
+    for sid in ("od", "pc", "dav"):
+        a.do_dbdir({"src": sid, "path": f"/Vlastní {sid}/data/"})
+        path = f"Vlastní {sid}/data/{config.CLOUD_FILE}"
+        e = core(f"0{sid}.db")
+        j = e.do_sync({"src": sid})
+        while e.job["on"]:
+            time.sleep(.01)
+        assert "databáze není" in e.job.get("error", ""), (j, e.job)
+        c2 = core(f"2{sid}.db")
+        wait(a, a.do_sync({"src": sid}))
+        n = Fake.ver[0]
+        assert Fake.files[path][0].startswith(b"SQLite format 3")
+        wait(a, a.do_sync({"src": sid}))
+        assert Fake.ver[0] == n, "beze změny se nesmí nahrávat"
+        assert a.do_folders({"src": sid, "path": f"Vlastní {sid}/data", "db": True})["db"]
+        assert "Z cloudu" in wait(c2, c2.do_sync({"src": sid}))
+        assert Fake.ver[0] == n, "kdo jen stáhl, nemá co nahrávat"
+        assert c2.db.day(D) == a.db.day(D) and c2.db.names()[0]["name"] == "Doma" and len(c2.db.photos()) == 3
+        new = json.loads(json.dumps(android).replace("2024-05-1", "2024-06-1"))
+        (TMP / "android.json").write_text(json.dumps(new))
+        wait(c2, c2.do_import({}))
+        wait(c2, c2.do_sync({"src": sid}))
+        wait(a, a.do_sync({"src": sid}))
+        assert a.db.day(D + 31) and a.db.day(D), "změny z druhého počítače"
+    # velký soubor jde po částech
+    big = os.urandom(12_000_000)
+    b.svc["od"].upload("X/Y", "big.db", big)
+    assert Fake.files["X/Y/big.db"][0] == big and {"X", "X/Y"} <= Fake.dirs
+    # záloha neobsahuje cesty k fotkám na disku ani nastavení
+    a.db.set_photos("local", [{"id": "local:/tajne/x.jpg", "w": W, "la": None, "lo": None, "name": "x.jpg", "ref": {"path": "/tajne/x.jpg"}}])
+    a.db.snapshot(TMP / "z.db")
+    assert b"tajne" not in (TMP / "z.db").read_bytes()
+    srv.shutdown()
+
+
+def test_jen_fotky():
+    db = DB(TMP / "f.db")
+    ph = [{"id": f"od:{i}", "w": W + i * 1200, "la": 49.2 + (i // 3) * .05, "lo": 16.6, "name": "x", "ref": {}} for i in range(6)]
+    db.set_photos("od", ph)
+    s = db.day(D)["segs"]
+    assert [g["k"] for g in s] == ["v", "a", "v"] and all(g["g"] == 2 for g in s), s
+    db.add_days(geo.parse(put("android2.json", android)))
+    assert all(g.get("g") != 2 for g in db.day(D)["segs"])
+    db.set_photos("od", [])
+    assert db.day(D) and len(db.day(D)["segs"]) == 3
+
+
+def test_prihlaseni():
+    """Odpověď se špatným state se odmítne, správná projde."""
+    import urllib.error
+    import urllib.request
+    seen = []
+
+    def opener(url):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+
+        def go():
+            for st in ("spatne", q["state"]):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{q['port']}/cb", data=f"code=abc&state={st}".encode()))
+                    seen.append("ok")
+                except urllib.error.HTTPError as e:
+                    seen.append(e.code)
+        threading.Thread(target=go).start()
+    got, _ = cloud.browser_login(lambda p, s: f"http://x/?port={p}&state={s}", 0, opener, threading.Event(), 10)
+    assert got["code"] == "abc" and seen == [400, "ok"], seen
+
+
+def test_server():
+    import urllib.error
+    import urllib.request
+    c = server.Core()
+    srv = server.serve(c)
+    u = f"http://127.0.0.1:{srv.server_port}"
+
+    def code(path, **kw):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(u + path, **kw)).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    assert code("/") == 200 and code("/../config.py") == 404 and code("/%2e%2e/config.py") == 404
+    assert code("/api/state", data=b"{}") == 403 and code("/photo?id=x&k=spatne") == 403
+    assert code("/api/state", data=b"{}", headers={"X-Key": c.key}) == 200
+    assert code("/api/state", data=b"{}", headers={"X-Key": c.key, "Host": "zly.cz"}) == 403
+    c.do_demo({})
+    assert len(c.db.sums()) == 125 and c.do_day({"d": c.db.sums()[0][0]})["track"]
+    srv.shutdown()
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_"):
+            f()
+            print("✔", n)

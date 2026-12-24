@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Časová osa
+GenericName=Historie polohy
+Comment=Kde jsem byl den po dni, na mapě a s fotkami
+Exec=casova-osa
+Icon=casova-osa
+Terminal=false
+Categories=Utility;Maps;Geography;
+Keywords=poloha;mapa;historie;fotky;timeline;
+StartupWMClass=casova-osa
