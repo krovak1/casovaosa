@@ -27,7 +27,11 @@ ID=$OLD
 for _ in $(seq 30); do sleep 3; ID=$(last); [ "$ID" != "$OLD" ] && break; done
 [ "$ID" != "$OLD" ] || die "GitHub běh nespustil: https://github.com/$REPO/actions"
 echo "Sestavuje se a zkouší, trvá to 5 až 10 minut. Průběh: https://github.com/$REPO/actions/runs/$ID"
-gh run watch "$ID" -R "$REPO" --exit-status --interval 15 >/dev/null || die "Sestavení nebo zkouška selhaly: https://github.com/$REPO/actions/runs/$ID"
+hlidej() { gh run watch "$ID" -R "$REPO" --exit-status --interval 15 >/dev/null; }
+if ! hlidej; then
+  echo "Něco selhalo, neúspěšnou část zkusím ještě jednou…"
+  gh run rerun "$ID" -R "$REPO" --failed && sleep 20 && hlidej || die "Sestavení nebo zkouška selhaly i napodruhé: https://github.com/$REPO/actions/runs/$ID"
+fi
 gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || die "Běh prošel, ale vydání nevzniklo: https://github.com/$REPO/actions/runs/$ID"
 echo; echo "✔ Hotovo, $TAG je venku: https://github.com/$REPO/releases/tag/$TAG"
 gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' | sed 's/^/   /'
