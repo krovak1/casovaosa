@@ -24,6 +24,8 @@ const photoUrl = (id, big) => `/photo?k=${KEY}&s=${big ? "l" : "m"}&id=${encodeU
 
 const I = {
   down: '<path d="m6 9 6 6 6-6"/>', check: '<path d="m5 12 5 5L20 7"/>', server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/>', phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>', db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.700 3.600 3 8 3s8-1.300 8-3V5M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4 4"/>',
   mix: '<path d="M3 6h4l10 12h4M3 18h4l3-3.600M14 9.600 17 6h4M18 3l3 3-3 3M18 15l3 3-3 3"/>', years: '<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3 2"/>',
   day: '<path d="M8 2v4M16 2v4M3 9h18"/><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M12 13v3l2 1"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
@@ -113,9 +115,9 @@ let onClose;
 function modal(html, closed) { const m = $("#modal"); m.innerHTML = html; m.hidden = false; onClose = closed; return m; }
 function closeModal() { const m = $("#modal"); if (m.hidden) return; m.hidden = true; m.innerHTML = ""; const f = onClose; onClose = null; f?.(); }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
-function confirmBox(title, text, yes) {
+function confirmBox(title, text, yes, cls = "bad") {
   return new Promise(res => {
-    const m = modal(`<div class="dlg" role="dialog"><h2 style="margin:0">${esc(title)}</h2><div>${esc(text)}</div><div class="row" style="justify-content:flex-end"><button class="btn" data-n>Zrušit</button><button class="btn bad" data-y>${esc(yes)}</button></div></div>`, () => res(false));
+    const m = modal(`<div class="dlg" role="dialog"><h2 style="margin:0">${esc(title)}</h2><div>${esc(text)}</div><div class="row" style="justify-content:flex-end"><button class="btn" data-n>Zrušit</button><button class="btn ${cls}" data-y>${esc(yes)}</button></div></div>`, () => res(false));
     $("[data-n]", m).onclick = closeModal; $("[data-n]", m).focus();
     $("[data-y]", m).onclick = () => { onClose = null; closeModal(); res(true); };
   });

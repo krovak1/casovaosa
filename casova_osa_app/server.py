@@ -17,6 +17,7 @@ from .db import DB
 from .names import Names
 
 WEB = Path(__file__).parent / "web"
+OVERPASS = "https://overpass-api.de/api/interpreter"
 WIKI = "https://cs.wikipedia.org/w/api.php"
 THUMBS = config.CACHE / "nahledy"
 THUMBS.mkdir(exist_ok=True)
@@ -242,6 +243,30 @@ class Core:
             have[key] = {"id": best["pageid"], "title": best["title"], "text": best["extract"].strip()} if len(best.get("extract") or "") > 80 else None
             self.db.set("wiki", have)
         return have[key]
+
+    def do_fix(self, a):
+        """Oprava úseku: jiná doprava (m), jiné místo (nm, pid, la, lo, sub), x = nebyl jsem tam, n = nevím, neptat se."""
+        f = {"k": "a" if a["k"] == "a" else "v", "s": int(a["s"]), "e": int(a["e"]), "w": round(time.time(), 3)}
+        f.update({k: a[k] for k in ("m", "nm", "pid", "la", "lo", "sub", "x", "n") if a.get(k)})
+        self.db.fix(f)
+        self.autosync(20)
+
+    def do_near(self, a):
+        """Podniky a místa v okolí z OpenStreetMap, když se uživatel rozhoduje, kde byl."""
+        la, lo = float(a["la"]), float(a["lo"])
+        q = (f'[out:json][timeout:15];nwr(around:100,{la:.5f},{lo:.5f})["name"][~"^(shop|amenity|leisure|tourism|office|craft|healthcare|historic|railway)$"~"."];out center tags 80;')
+        try:
+            j = json.loads(cloud.request(OVERPASS + "?" + urllib.parse.urlencode({"data": q}), limit=3000000, timeout=25)[0])
+        except ValueError:
+            raise cloud.CloudError("OpenStreetMap odpověděla nesrozumitelně.") from None
+        out = []
+        for e in j.get("elements") or []:
+            t, c = e.get("tags") or {}, e if "lat" in e else e.get("center") or {}
+            kind = next((t[k] for k in ("shop", "amenity", "leisure", "tourism", "office", "craft", "healthcare", "historic", "railway") if t.get(k)), "")
+            if not c or kind in ("parking", "bench", "recycling", "parking_entrance", "bicycle_parking", "vending_machine", "waste_basket", "atm", "charging_station", "memorial"):
+                continue
+            out.append({"pid": f"osm:{e['type']}/{e['id']}", "nm": t["name"], "la": c["lat"], "lo": c["lon"], "t": kind, "km": round(geo.dist(la, lo, c["lat"], c["lon"]), 4)})
+        return sorted(out, key=lambda x: x["km"])[:40]
 
     def do_name(self, a):
         self.db.name(str(a["key"]), float(a["la"]), float(a["lo"]), a.get("name"), a.get("addr"))

@@ -1,7 +1,8 @@
 """Čtení exportů polohy (Google Timeline z Androidu a iPhonu, starší Takeout, GPX) a skládání dnů. Bez Qt a bez sítě.
 
 Časy se ukládají jako „místní čas“ v sekundách (UTC + posun zóny), takže 14:00 v Tokiu je i v aplikaci 14:00.
-Úsek: {k: "v"|"a", s, e, la, lo, la2, lo2, pid, nm, ad, ty, m, km, g}; g=1 dopočítáno z bodů, g=2 z fotek.
+Úsek: {k: "v"|"a", s, e, la, lo, la2, lo2, pid, nm, ad, ty, m, km, g}; g=1 dopočítáno z bodů, g=2 z fotek,
+t=1 zapsal telefon sám, u=1 potvrdil uživatel, q=1 aplikace si není jistá a zeptá se.
 """
 import bisect
 import json
@@ -337,8 +338,8 @@ def clean(pts):
     return out
 
 
-def merge(old, new):
-    """Přidá nová data ke dni. Novější úsek nahradí starší, se kterým se překrývá; nic dalšího se neztrácí."""
+def base(old, new, own=False):
+    """Sloučí dvě verze jedné vrstvy. Novější úsek nahradí starší, se kterým se překrývá; nic dalšího se neztrácí."""
     old = old or {"segs": [], "pts": []}
     ns = [g for g in new["segs"] if not g.get("g")]
     seen, uniq = set(), []
@@ -346,15 +347,16 @@ def merge(old, new):
         k = (g["k"], g["s"], g["e"])
         if k not in seen:
             seen.add(k)
-            uniq.append(g)
+            uniq.append(dict(g))
     keep = []
     for g in old["segs"]:
         if g.get("g"):
             continue
-        r = next((n for n in uniq if min(g["e"], n["e"]) - max(g["s"], n["s"]) > 60), None)
+        lim = min(60, (g["e"] - g["s"]) // 2) if own else 60
+        r = next((n for n in uniq if min(g["e"], n["e"]) - max(g["s"], n["s"]) > lim), None)
         if r is None:
             keep.append(g)
-        elif r["k"] == g["k"] == "v":           # starý export znal názvy, nový už je nemá
+        elif r["k"] == g["k"] == "v" and not own:           # starý export znal názvy, nový už je nemá
             for f in ("nm", "ad", "pid", "ty"):
                 if g.get(f) and not r.get(f):
                     r[f] = g[f]
@@ -362,15 +364,139 @@ def merge(old, new):
     pts = {p[0]: p for p in old["pts"]}
     pts.update({p[0]: p for p in new["pts"]})
     pts = clean([pts[k] for k in sorted(pts)])
-    if not segs and pts:
+    if not segs and pts and not own:
         segs = derive(pts)
     return {"segs": segs, "pts": pts}
+
+
+# ---- vrstvy dne: o = co zapsal telefon (úseky mají t=1), i = import z Googlu, fix = opravy a odpovědi uživatele.
+# rec["segs"] a rec["pts"] jsou vždy hotový výsledek složený z vrstev, takže se nic nezdvojí a pořadí importů nehraje roli.
+def _empty():
+    return {"segs": [], "pts": []}
+
+
+def layers(rec):
+    if not rec:
+        return _empty(), _empty(), []
+    fix = rec.get("fix") or []
+    if "o" in rec or "i" in rec:
+        return *({"segs": x["segs"], "pts": x["pts"] if "pts" in x else rec["pts"]} if x else _empty() for x in (rec.get("o"), rec.get("i"))), fix
+    own, imp = [g for g in rec["segs"] if g.get("t")], [g for g in rec["segs"] if not g.get("t")]
+    mine = own and not any(not g.get("g") for g in imp)
+    return {"segs": own, "pts": rec["pts"] if mine else []}, {"segs": imp, "pts": [] if mine else rec["pts"]}, fix
+
+
+def _over(a, b):
+    return min(a["e"], b["e"]) - max(a["s"], b["s"])
+
+
+def _fixes(a, b):
+    """Opravy z obou stran; když se dvě týkají téhož, platí novější."""
+    out = []
+    for f in sorted([*a, *b], key=lambda f: (-f["w"], f["s"], f["e"])):
+        if not any(f["k"] == x["k"] and _over(f, x) * 2 >= min(f["e"] - f["s"], x["e"] - x["s"]) for x in out):
+            out.append(f)
+    return sorted(out, key=lambda f: (f["s"], f["e"], f["k"]))
+
+
+def _apply(segs, fix):
+    out = []
+    for g in segs:
+        best, bo = None, 0
+        for f in fix:
+            o, n = _over(f, g), g["e"] - g["s"]
+            if f["k"] == g["k"] and o > bo and o * 2 >= (n if g["k"] == "a" else min(n, f["e"] - f["s"])):
+                best, bo = f, o
+        if best:
+            if best.get("x"):                               # „tady jsem nebyl“
+                continue
+            g = {k: v for k, v in g.items() if k != "q" and not (best.get("nm") and k in ("pid", "ad", "ty", "nm"))}
+            if not best.get("n"):
+                g.update({k: best[k] for k in ("m", "nm", "pid", "ad", "ty", "la", "lo", "sub") if best.get(k)}, u=1)
+        out.append(g)
+    return out
+
+
+def _compose(o, i):
+    """Google má přednost tam, kde něco ví; mezery vyplní telefon. Body trasy se berou z podrobnějšího zdroje."""
+    real = [dict(g) for g in i["segs"] if not g.get("g")]
+    if not o["segs"] and not o["pts"]:
+        return i["segs"], i["pts"]
+    if not real:
+        return o["segs"], o["pts"] or i["pts"]
+    iv = []
+    for g in sorted(real, key=lambda g: g["s"]):
+        if iv and g["s"] <= iv[-1][1]:
+            iv[-1][1] = max(iv[-1][1], g["e"])
+        else:
+            iv.append([g["s"], g["e"]])
+    segs, ends = list(real), [(g["s"], g["e"]) for g in real]
+    for g in o["segs"]:
+        s, n = g["s"], g["e"] - g["s"]
+        for a, z in [*iv, [g["e"], g["e"]]]:
+            e = min(a, g["e"])
+            if e > s:
+                m = e - s
+                if g["k"] == "v":
+                    nb = next((r for r, (rs, re_) in zip(real, ends) if r["k"] == "v" and (abs(re_ - s) <= 60 or abs(rs - e) <= 60) and dist(r["la"], r["lo"], g["la"], g["lo"]) < .15), None)
+                    if nb:                                  # totéž místo, jen kousek před nebo po
+                        nb["s"], nb["e"] = min(nb["s"], s), max(nb["e"], e)
+                    elif m >= 300 or m == n:
+                        segs.append({**g, "s": s, "e": e})
+                elif m * 10 >= n * 6:
+                    segs.append({**g, "s": s, "e": e, "km": round(g.get("km", 0) * m / n, 3)})
+            s = max(s, z)
+    pts, OT, IT = {}, [p[0] for p in o["pts"]], [p[0] for p in i["pts"]]
+
+    def cut(P, T, a, z):
+        return P[bisect.bisect_left(T, a):bisect.bisect_left(T, z)]
+    at = -1e18
+    for a, z in [*iv, [1e18, 1e18]]:
+        pts.update({p[0]: p for p in cut(o["pts"], OT, at, a) or cut(i["pts"], IT, at, a)})
+        at = z
+    for a, z in ends:
+        x, y = cut(o["pts"], OT, a, z), cut(i["pts"], IT, a, z)
+        pts.update({p[0]: p for p in (x if len(x) * 2 > len(y) * 3 else y)})
+    return sorted(segs, key=lambda g: (g["s"], g["e"])), clean([pts[k] for k in sorted(pts)])
+
+
+def build(o, i, fix):
+    has_o = bool(o["segs"] or o["pts"])
+    if has_o:
+        i = {"segs": [g for g in i["segs"] if g.get("g") != 2], "pts": i["pts"]}
+    has_i = bool(i["segs"] or i["pts"])
+    segs, pts = _compose(o, i)
+    rec = {"segs": _apply(segs, fix), "pts": pts}
+    if has_o and has_i:
+        rec.update(o=o, i=i)
+    elif fix:
+        rec["o" if has_o else "i"] = {"segs": (o if has_o else i)["segs"]}
+    if fix:
+        rec["fix"] = fix
+    return rec
+
+
+def merge(old, new):
+    """Přidá ke dni nová data ze souboru, z cloudu nebo z telefonu."""
+    if not any(r and (r.get("fix") or r.get("o") or r.get("i") or any(g.get("t") for g in r["segs"])) for r in (old, new)):
+        return base(old, new)
+    (o1, i1, f1), (o2, i2, f2) = layers(old), layers(new)
+    i = base(i1, i2)
+    if not i["segs"]:                                       # zastávky podle fotek
+        i = i2 if i2["segs"] else i1
+    return build(base(o1, o2, True), i, _fixes(f1, f2))
+
+
+def fixed(rec, f):
+    """Den s jednou opravou navíc."""
+    o, i, x = layers(rec)
+    return build(o, i, _fixes(x, [f]))
 
 
 def summary(d, rec):
     """Stručný přehled dne pro kalendář, místa a statistiky."""
     a, z = d * DAY, (d + 1) * DAY
-    km, modes, visits = 0, {}, []
+    km, modes, visits, ask = 0, {}, [], []
     for g in rec["segs"]:
         s, e = max(a, g["s"]), min(z, g["e"])
         if e <= s:
@@ -381,9 +507,11 @@ def summary(d, rec):
             m = modes.setdefault(g.get("m", "other"), [0, 0])
             m[0] = round(m[0] + k, 3)
             m[1] += e - s
+            if g.get("q") and g["s"] >= a:
+                ask.append({f: g[f] for f in ("s", "e", "la", "lo", "la2", "lo2", "m", "km")})
         else:
-            visits.append({f: g[f] for f in ("la", "lo", "pid", "nm", "ad", "ty", "g") if g.get(f)} | {"s": s, "e": e})
-    return {"km": round(km, 2), "m": modes, "v": visits, "p": len(rec["pts"])}
+            visits.append({f: g[f] for f in ("la", "lo", "pid", "nm", "ad", "ty", "g", "t", "u", "q", "sub") if g.get(f)} | {"s": s, "e": e})
+    return {"km": round(km, 2), "m": modes, "v": visits, "p": len(rec["pts"]), **({"q": ask} if ask else {})}
 
 
 def track(d, rec):

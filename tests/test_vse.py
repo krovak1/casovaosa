@@ -466,6 +466,51 @@ def test_rok_a_wiki():
     server.WIKI = old
 
 
+def test_vrstvy():
+    """Záznam z telefonu, export z Googlu a opravy uživatele: nic dvakrát, na pořadí nezáleží, nic se neztratí."""
+    d, b = D + 40, (D + 40) * geo.DAY
+    h = lambda x: b + int(x * 3600)
+    v = lambda s, e, la, **k: {"k": "v", "s": h(s), "e": h(e), "la": la, "lo": 16.0, **k}
+    a = lambda s, e, la, la2, m, **k: {"k": "a", "s": h(s), "e": h(e), "la": la, "lo": 16.0, "la2": la2, "lo2": 16.0, "m": m, "km": 5, **k}
+    own = {"segs": [v(0, 8, 49, t=1), a(8, 8.5, 49, 49.1, "car", t=1, q=1), v(8.5, 16, 49.1, t=1, q=1), a(16, 16.5, 49.1, 49, "bus", t=1), v(16.5, 24, 49, t=1)],
+           "pts": [[h(8) + i * 30, 49 + i / 600, 16.0] for i in range(1, 60)]}
+    goo = {"segs": [v(0, 7.95, 49.0002, pid="H", ty="HOME"), a(7.95, 8.6, 49, 49.1, "bus"), v(8.6, 12, 49.1003, pid="W")], "pts": [[h(8.2), 49.03, 16.0]]}
+    key = lambda r: [(g["k"], g["s"], g["e"], g.get("m"), g.get("nm")) for g in r["segs"]]
+    one, two = geo.merge(geo.merge(None, own), goo), geo.merge(geo.merge(None, goo), own)
+    assert key(one) == key(two) and one["pts"] == two["pts"], (key(one), key(two))
+    assert [g["k"] for g in one["segs"]] == ["v", "a", "v", "a", "v"], key(one)
+    assert all(x["e"] <= y["s"] for x, y in zip(one["segs"], one["segs"][1:])), "úseky se nesmí překrývat"
+    assert one["segs"][1]["m"] == "bus" and one["segs"][2]["e"] == h(16) and one["segs"][2]["pid"] == "W" and one["segs"][3]["t"] == 1
+    assert len(one["pts"]) > 50, "podrobnější trasa z telefonu zůstane"
+    s = geo.summary(d, one)
+    assert s["km"] == 10 and sum(x["e"] - x["s"] for x in s["v"]) + sum(m[1] for m in s["m"].values()) == geo.DAY, s
+    for r in (own, goo, one, two):
+        assert geo.merge(one, r) == one, "opakovaný import nic nezmění"
+    # oprava přežije nový import, i když má Google jiné hranice úseků
+    f1, f2 = {"k": "a", "s": h(8), "e": h(8.5), "w": 5, "m": "tram"}, {"k": "v", "s": h(8.5), "e": h(12), "w": 6, "nm": "Datart", "la": 49.1, "lo": 16.0, "sub": ["Albert"]}
+    r = geo.fixed(geo.fixed(geo.merge(None, own), f1), f2)
+    assert r["segs"][1]["m"] == "tram" and r["segs"][1]["u"] == 1 and "q" not in r["segs"][1] and r["segs"][2]["nm"] == "Datart"
+    z = geo.merge(json.loads(json.dumps(r)), goo)
+    assert z["segs"][1]["m"] == "tram" and z["segs"][2]["nm"] == "Datart" and z["segs"][2]["sub"] == ["Albert"] and "pid" not in z["segs"][2], z["segs"]
+    assert geo.merge(geo.merge(None, goo), r) == z == geo.merge(z, r) == geo.merge(z, goo)
+    r2 = geo.fixed(z, {**f1, "w": 9, "m": "car"})
+    assert r2["segs"][1]["m"] == "car" and len(r2["fix"]) == 2 and geo.merge(r2, z) == geo.merge(z, r2) == r2, "novější odpověď platí"
+    assert [g["k"] for g in geo.fixed(z, {**f1, "w": 9, "x": 1})["segs"]] == ["v", "v", "a", "v"]
+    # starší verze programu vrstvy zahodí: záznam z telefonu se podle značek zase pozná
+    flat = {"segs": z["segs"], "pts": z["pts"]}
+    m = geo.merge(flat, goo)
+    assert all(x["e"] <= y["s"] for x, y in zip(m["segs"], m["segs"][1:])) and geo.summary(d, m)["km"] == 10
+    # den jen s fotkami a den bez Googlu
+    ph = {"segs": [v(9, 9.1, 49.5, g=2)], "pts": []}
+    assert key(geo.merge(ph, own)) == key(own) == key(geo.merge(own, ph)) and geo.merge(None, goo) == {"segs": goo["segs"], "pts": goo["pts"]}
+    db = DB(TMP / "v.db")
+    db.add_days({d: own})
+    assert db.add_days({d: goo}) == 1 and db.add_days({d: goo}) == 0 and db.add_days({d: own}) == 0
+    db.fix(f1)
+    db.set_photos("od", [{"id": "od:1", "w": h(10), "la": 49.9, "lo": 16, "name": "x"}])
+    assert db.day(d)["segs"][1]["m"] == "tram"
+
+
 def test_jen_fotky():
     db = DB(TMP / "f.db")
     ph = [{"id": f"od:{i}", "w": W + i * 1200, "la": 49.2 + (i // 3) * .05, "lo": 16.6, "name": "x", "ref": {}} for i in range(6)]

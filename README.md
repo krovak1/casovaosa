@@ -5,6 +5,7 @@ Kde jsem byl den po dni, na mapě OpenStreetMap a s vlastními fotkami. Pro Linu
 ![Statistiky na ukázkových datech](docs/statistiky.png)
 
 ## Co umí
+- **Sledování polohy:** aplikace pro Android zapisuje polohu sama a přes cloud ji pošle i sem; pozdější export z Googlu se s ní sloučí bez zdvojení
 - **Domů:** tento den v historii, náhodné vzpomínky s přehráním fotek, zajímavosti ze statistik a z Wikipedie
 - **Den po dni:** kalendář, trasa podle dopravy, přehrávání dne, fotky na trase, tento den v minulosti, export do GPX
 - **Rok po roku:** celý rok přehraný na mapě den za dnem, výlety, měsíce, porovnání roků

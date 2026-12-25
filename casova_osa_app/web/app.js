@@ -112,8 +112,9 @@ function goDay(d, w) { S.day = d; S.want = w ?? null; go("day"); }
 function emptyPage(main, title) {
   main.innerHTML = `<h1>${esc(title)}</h1><div class="empty"><img src="icon.svg" width="84" alt=""><h1 style="margin-top:12px">Zatím tu nic není</h1><p class="muted">Načtěte historii polohy z telefonu, nebo připojte cloud s fotkami.</p>
   <div class="card"><h2>Jak dostat historii z telefonu</h2><ol><li>${PHONE ? "Otevřete" : "V telefonu otevřete"} <b>Nastavení › Poloha › Služby určování polohy › Časová osa</b>.</li><li>Zvolte <b>Exportovat data Časové osy</b> a soubor uložte.</li><li>${PHONE ? "Soubor <b>Timeline.json</b> načtěte tady." : "Přeneste <b>Timeline.json</b> do počítače a načtěte ho tady."}</li></ol>
-  <div class="row" style="justify-content:center">${PHONE ? `<button class="btn pri" data-c>${ic("cloud")}Stáhnout databázi z cloudu</button><button class="btn" data-i>${ic("plus")}Načíst soubor</button><button class="btn" data-g>${ic("gear")}Nastavení polohy</button>` : `<button class="btn pri" data-i>${ic("plus")}Načíst soubor</button><button class="btn" data-c>${ic("cloud")}Připojit cloud</button>`}<button class="btn" data-d>Vyzkoušet na ukázce</button></div></div></div>`;
+  <div class="row" style="justify-content:center">${PHONE ? `<button class="btn pri" data-c>${ic("cloud")}Stáhnout databázi z cloudu</button><button class="btn" data-i>${ic("plus")}Načíst soubor</button><button class="btn" data-g>${ic("gear")}Nastavení polohy</button><button class="btn" data-fon>${ic("pin")}Začít zapisovat polohu</button>` : `<button class="btn pri" data-i>${ic("plus")}Načíst soubor</button><button class="btn" data-c>${ic("cloud")}Připojit cloud</button>`}<button class="btn" data-d>Vyzkoušet na ukázce</button></div></div></div>`;
   $("[data-i]", main).onclick = importFiles; $("[data-c]", main).onclick = () => go("cloud");
+  const fo = $("[data-fon]", main); if (fo) fo.onclick = turnOn;
   const gs = $("[data-g]", main); if (gs) gs.onclick = guard(() => api("open", {to: "location"}));
   $("[data-d]", main).onclick = guard(async () => { await api("demo"); S.day = null; await loadAll(); go("home"); toast("Tohle jsou vymyšlená data. Zmizí, jakmile načtete svoje."); });
 }
@@ -261,18 +262,20 @@ async function dayPage(main) {
   const fit = () => bounds && map.fitBounds(bounds.pad(.12), {maxZoom: 16, animate: false});
   function timeline(ph) {
     const box = $(".list", main), day0 = S.day * DAY, used = new Set(); let h = "";
+    const pen = (i, g) => g.g === 2 || S.state.demo ? "" : `<button class="ib pen" data-pen="${i}" aria-label="Opravit" data-tip="Opravit">${ic("edit")}</button>`;
     const thumbs = l => l.length ? `<div class="thumbs">${l.slice(0, 5).map((p, i) => `<button class="th ${p.video ? "v" : ""}" data-ph="${ph.indexOf(p)}" data-tip="${hm(p.w)} ${esc(p.name)}"><img loading="lazy" alt="" src="${esc(photoUrl(p.id))}">${i === 4 && l.length > 5 ? `<span class="more">+${l.length - 4}</span>` : ""}</button>`).join("")}</div>` : "";
     const between = (a, b) => ph.filter(p => p.w >= a && p.w < b && !used.has(p) && used.add(p));
     rec.segs.forEach((g, i) => {
       const s = Math.max(g.s, day0), e = Math.min(g.e, day0 + DAY), before = between(day0, s);
       h += thumbs(before);
-      if (g.k === "v") { const p = placeAt(g); h += `<button class="ev" data-i="${i}" data-t="${s}"><time>${hm(s)}</time><span class="dot" style="background:var(--accent)">${ic(p ? picon(p) : "pin")}</span><span><b>${esc(p ? pname(p) : "Místo")}</b><span class="muted">${g.g === 2 ? "podle fotek" : dur(e - s)}${p && paddr(p) ? " · " + esc(paddr(p)) : ""}</span></span></button>`; }
-      else h += `<button class="ev" data-i="${i}" data-t="${s}"><time>${hm(s)}</time><span class="dot" style="background:${mode(g.m)[1]}">${ic(mode(g.m)[2])}</span><span><b>${mode(g.m)[0]}</b><span class="muted">${km(g.km || 0)} · ${dur(e - s)}</span></span></button>`;
+      if (g.k === "v") { const p = placeAt(g); h += `<button class="ev" data-i="${i}" data-t="${s}"><time>${hm(s)}</time><span class="dot" style="background:var(--accent)">${ic(p ? picon(p) : "pin")}</span><span><b>${esc(p ? pname(p) : "Místo")}</b><span class="muted">${g.g === 2 ? "podle fotek" : dur(e - s)}${p && paddr(p) ? " · " + esc(paddr(p)) : ""}${g.sub?.length ? `<br>také ${esc(g.sub.join(", "))}` : ""}${g.q ? "<br><i>nejsem si jistý</i>" : ""}</span></span></button>${pen(i, g)}`; }
+      else h += `<button class="ev" data-i="${i}" data-t="${s}"><time>${hm(s)}</time><span class="dot" style="background:${mode(g.m)[1]}">${ic(mode(g.m)[2])}</span><span><b>${mode(g.m)[0]}</b><span class="muted">${km(g.km || 0)} · ${dur(e - s)}${g.q ? "<br><i>nejsem si jistý</i>" : ""}</span></span></button>${pen(i, g)}`;
       h += thumbs(between(s, e));
     });
     h += thumbs(ph.filter(p => !used.has(p)));
     box.innerHTML = h || `<p class="muted" style="padding:8px">Žádný záznam.</p>`;
     $$(".ev", box).forEach(b => { b.onclick = () => { const w = +b.dataset.t; seek(w - day0 + 1, true); }; b.ondblclick = () => { const g = rec.segs[b.dataset.i], p = g.k === "v" && placeAt(g); if (p) { S.place = p.i; go("places"); } }; });
+    $$("[data-pen]", box).forEach(b => b.onclick = () => fixDialog(rec.segs[b.dataset.pen]));
     $$("[data-ph]", box).forEach(b => b.onclick = () => lightbox(ph, +b.dataset.ph));
   }
   const step = k => { const all = [...new Set([...S.days.keys(), ...S.byDay.keys()])].sort((a, b) => a - b), n = k > 0 ? all.find(d => d > S.day) : all.filter(d => d < S.day).pop(); if (n != null) open(n); };
@@ -422,14 +425,15 @@ async function browse(src, start, o) {
 /* ---------------------------------------------------------------- nastavení */
 function settingsPage(main) {
   const st = S.state, d = [...S.days.keys()];
-  main.innerHTML = `<h1>Nastavení</h1><div class="scroll"><div class="cards">
+  main.innerHTML = `<h1>Nastavení</h1><div class="scroll"><div class="cards">${followCard()}
     <section class="card"><h2>Historie polohy</h2><p class="muted" style="margin-top:0">${d.length ? `${st.demo ? "Ukázková data" : pl(d.length, "den", "dny", "dnů")} od ${fmt(Math.min(...d) * DAY, D.short)} do ${fmt(Math.max(...d) * DAY, D.short)}.` : "Zatím nic není načteno."}</p>
-      <ol class="steps"><li>${PHONE ? "" : "V telefonu: "}Nastavení › Poloha › Služby určování polohy › Časová osa › Exportovat data.</li><li>Soubor Timeline.json ${PHONE ? "" : "přeneste do počítače a "}načtěte${PHONE ? " tady" : " ho"}.</li><li>Příště stačí načíst nový export, přidá se k tomu, co už tu je.</li></ol><p class="muted">Umí i starší exporty Takeout, trasy GPX a zálohu .db. Jde vybrat víc souborů najednou.</p><button class="btn pri" data-i>${ic("plus")}Načíst soubory</button>${PHONE ? ` <button class="btn" data-loc>${ic("gear")}Nastavení polohy</button>` : ""}</section>
+      <ol class="steps"><li>${PHONE ? "" : "V telefonu: "}Nastavení › Poloha › Služby určování polohy › Časová osa › Exportovat data.</li><li>Soubor Timeline.json ${PHONE ? "" : "přeneste do počítače a "}načtěte${PHONE ? " tady" : " ho"}.</li><li>Příště stačí načíst nový export, sloučí se s tím, co už tu je i co zapsal telefon, a nic se nezdvojí.</li></ol><p class="muted">Umí i starší exporty Takeout, trasy GPX a zálohu .db. Jde vybrat víc souborů najednou.</p><button class="btn pri" data-i>${ic("plus")}Načíst soubory</button>${PHONE ? ` <button class="btn" data-loc>${ic("gear")}Nastavení polohy</button>` : ""}</section>
     <section class="card"><h2>Vzhled</h2><div class="row">${[["dark", "Tmavý"], ["light", "Světlý"], ["mussel", "Mušle"]].map(([k, n]) => `<button class="chip ${st.theme === k ? "on" : ""}" data-th="${k}">${n}</button>`).join("")}</div></section>
     <section class="card"><h2>Názvy míst</h2><div class="row"><button class="chip ${st.names ? "on" : ""}" data-nm="1">Doplňovat samo</button><button class="chip ${st.names ? "" : "on"}" data-nm="">Vypnuto</button></div><p class="muted nmt" style="margin-bottom:0"></p></section>
     <section class="card"><h2>Zajímavosti na Domů</h2><div class="row"><button class="chip ${st.wiki ? "on" : ""}" data-wi="1">I z Wikipedie</button><button class="chip ${st.wiki ? "" : "on"}" data-wi="">Jen z mých dat</button></div><p class="muted" style="margin-bottom:0">Wikipedie dostane přibližnou polohu jednoho místa, které jste navštívili, nikdy domova ani práce.</p></section>
     <section class="card"><h2>Záloha a data</h2><div class="kv"><span class="grow">Uložit celou databázi do souboru</span><button class="btn" data-e>${ic("save")}Zálohovat</button></div><div class="kv" style="padding-bottom:0"><span class="grow">Smazat všechna data v ${PHONE ? "tomto telefonu" : "tomto počítači"}<br><span class="muted">Soubor v cloudu ani fotky se nesmažou.</span></span><button class="btn bad" data-w>${ic("trash")}Smazat</button></div></section>
-    <section class="card"><h2>Soukromí</h2><p style="margin:0">Historie je uložená jen ${PHONE ? "v tomto telefonu" : "v tomto počítači"}, a pokud chcete, ve vašem cloudu. Aplikace nepoužívá žádné služby Google. OpenStreetMap dostává žádosti o výřezy mapy, a pokud se doplňují názvy míst, tak i souřadnice míst bez názvu. Kvůli zajímavostem na Domů se posílá Wikipedii přibližná poloha navštíveného místa. Časy ani jména nikdy.</p></section></div></div>`;
+    <section class="card"><h2>Soukromí</h2><p style="margin:0">Historie je uložená jen ${PHONE ? "v tomto telefonu" : "v tomto počítači"}, a pokud chcete, ve vašem cloudu. Aplikace nepoužívá žádné služby Google. OpenStreetMap dostává žádosti o výřezy mapy, a pokud se doplňují názvy míst, tak i souřadnice míst bez názvu. Když opravujete místo, dostane jeho souřadnice i služba Overpass, která nad OpenStreetMap hledá podniky v okolí. Kvůli zajímavostem na Domů se posílá Wikipedii přibližná poloha navštíveného místa. Časy ani jména nikdy.</p></section></div></div>`;
+  bindFollow(main);
   $("[data-i]", main).onclick = importFiles;
   const lo = $("[data-loc]", main); if (lo) lo.onclick = guard(() => api("open", {to: "location"}));
   $$("[data-th]", main).forEach(b => b.onclick = guard(async () => { await api("set", {theme: b.dataset.th}); S.state.theme = document.documentElement.dataset.theme = b.dataset.th; go("settings"); }));

@@ -104,6 +104,7 @@ function sketch(a, b) {
 const KIND = {trip: "route", day: "image", month: "day", place: "pin", otd: "day", near: "day"};
 const memCard = (m, i) => `<button class="mem" data-mem="${i}">${sketch(m.a, m.b)}${m.ph.length ? `<img alt="" loading="lazy" src="${esc(photoUrl(m.ph[Math.floor(m.ph.length / 2)].id))}">` : ""}<span class="mt"><i>${ic(KIND[m.kind])}</i><b>${esc(m.title)}</b><small>${esc(m.sub)}</small></span></button>`;
 
+const followHint = () => PHONE && S.state.follow && !S.state.follow.on && !S.state.demo && S.state.hint !== false ? `<div class="card ask"><b>Zapisovat polohu automaticky</b><div class="muted">Telefon bude sám zaznamenávat, kde jste byli a čím jste jeli, a ukládat to do vašeho cloudu. GPS se zapíná jen cestou.</div><div class="row wrap"><button class="btn pri" data-fon>${ic("pin")}Zapnout sledování</button><button class="chip" data-foff>Teď ne</button></div></div>` : "";
 function homePage(main) {
   if (!S.days.size && !S.photos.length) return emptyPage(main, "Domů");
   const now = today(); S.seed ??= now;
@@ -111,12 +112,14 @@ function homePage(main) {
   const spots = trips().filter(x => x.b < now).map(x => x.f.p).concat(S.places.filter(p => p !== S.home && p.ty !== "WORK" && away(p) > 15)), spot = S.state.wiki && !S.state.demo && spots.length ? spots[Math.floor(R() * spots.length)] : null;
   main.innerHTML = `<div class="row"><div class="grow"><h1>Domů</h1><span class="muted hdate">${Cap(fmt(now * DAY, D.long))}</span></div><button class="btn" data-mix>${ic("mix")}Zamíchat</button></div>
   <div class="scroll home">
+    ${followHint()}${questionCards()}
     ${otd.length ? `<h2>${otd.some(m => m.kind === "otd") ? "Tento den v historii" : "Tenhle týden v historii"}</h2><div class="mrow">${otd.map(memCard).join("")}</div>` : ""}
     ${fc.length ? `<h2>Víte, že…</h2><div class="facts">${fc.map((f, i) => `<button class="card fact" data-f="${i}"><span class="dot">${ic(f.icon)}</span><span>${f.text}</span></button>`).join("")}<div class="card wiki" hidden></div></div>` : ""}
     ${mem.length ? `<h2>Vzpomínky</h2><div class="mgrid">${mem.map((m, i) => memCard(m, otd.length + i)).join("")}</div>` : ""}
     ${t.days ? `<h2>Rok ${y} zatím</h2><div class="tiles">${[["Ujeto a ujito", km(t.km)], ["Dnů se záznamem", nf(t.days)], ["Nových míst", nf(t.fresh)], ["Fotek a videí", nf(t.photos)]].map(([n, v]) => `<button class="card stat" data-yr><b>${v}</b><span>${n}</span></button>`).join("")}</div>` : ""}
     ${!otd.length && !mem.length ? `<p class="muted">Vzpomínky se tu začnou objevovat, až bude historie nebo fotky starší než měsíc a půl.</p>` : ""}</div>`;
   const box = $(".home", main); box.scrollTop = S.homeY || 0; box.onscroll = () => S.homeY = box.scrollTop;
+  bindQuestions(main); const fh = $("[data-fon]", main); if (fh) { fh.onclick = turnOn; $("[data-foff]", main).onclick = guard(async () => { S.state.hint = false; await api("set", {hint: false}); go("home"); }); }
   $$(".mem img", main).forEach(i => i.onerror = () => i.remove());
   $("[data-mix]", main).onclick = () => { S.seed = (S.seed * 31 + 17) % 1e9; go("home"); };
   $$("[data-mem]", main).forEach(b => b.onclick = () => story(all, +b.dataset.mem));

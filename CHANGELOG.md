@@ -1,5 +1,12 @@
 # Změny
 
+## 1.2.0
+- Telefon umí polohu zapisovat sám na pozadí: pobyty, cesty i čím jste jeli. GPS se zapíná jen cestou, na místě hlídá pohyb úsporné čidlo
+- Zapsané dny se samy ukládají do cloudu
+- Co aplikace nepozná (autem, nebo autobusem, který obchod), na to se jednou za čas zeptá na kartě Domů
+- Každý pobyt i cestu jde opravit v Dni po dni, i u historie z Googlu
+- Pozdější export z Googlu se s vlastním záznamem sloučí a nic se nezdvojí
+
 ## 1.1.0
 - Nová karta Domů: Tento den v historii, náhodné vzpomínky na výlety, dny, měsíce a místa s přehráním fotek přes celé okno
 - „Víte, že…“: zajímavosti z vlastních statistik a z Wikipedie k místům, kde jste byli (jde vypnout v Nastavení)

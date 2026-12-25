@@ -69,6 +69,15 @@ class DB:
             self.touch()
         return n
 
+    def fix(self, f):
+        """Oprava nebo odpověď uživatele: uloží se ke každému dni, kterého se úsek týká."""
+        with self.lock, self.c:
+            for d in range(f["s"] // geo.DAY, (f["e"] - 1) // geo.DAY + 1):
+                rec = self.day(d)
+                if rec:
+                    self._put(d, geo.fixed(rec, f))
+        self.touch()
+
     def between(self, a, b):
         with self.lock:
             return [(d, json.loads(s)) for d, s in self.c.execute("SELECT d,data FROM days WHERE d BETWEEN ? AND ? ORDER BY d", (a, b))]
@@ -112,7 +121,7 @@ class DB:
         for w, la, lo in self.c.execute("SELECT w,la,lo FROM photos WHERE la IS NOT NULL ORDER BY w"):
             by.setdefault(w // geo.DAY, []).append([w, la, lo])
         old = {}
-        for d, data in self.c.execute("SELECT d,data FROM days WHERE data LIKE '%\"g\":2%'").fetchall():
+        for d, data in self.c.execute("SELECT d,data FROM days WHERE data LIKE '%\"g\":2%' AND data NOT LIKE '%\"fix\"%'").fetchall():
             old[d] = data
         for d in set(old) - set(by):
             self.c.execute("DELETE FROM days WHERE d=?", (d,))
