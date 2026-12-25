@@ -11,7 +11,7 @@ async function loadAll() {
   S.byDay = new Map();
   for (const p of S.photos) { const d = Math.floor(p.w / DAY); (S.byDay.get(d) || S.byDay.set(d, []).get(d)).push(p); }
   for (const [d, s] of S.days) s.photoOnly = s.v.some(v => v.g === 2);
-  buildPlaces();
+  buildPlaces(); askNames();
   /* fotka bez GPS patří tam, kde jsem v tu chvíli podle historie byl */
   for (const p of S.photos) if (p.la == null) { const v = S.days.get(Math.floor(p.w / DAY))?.v.find(v => v.g !== 2 && p.w >= v.s && p.w <= v.e); if (v) { p.la = v.la; p.lo = v.lo; } }
 }
@@ -46,11 +46,33 @@ const pname = p => nameOf(p).name || p.nm || (p === S.home || p.ty === "HOME" ? 
 const paddr = p => { const a = nameOf(p).addr || p.ad || ""; return a === pname(p) ? "" : a; };
 const picon = p => p === S.home || p.ty === "HOME" ? "home" : p.ty === "WORK" ? "work" : "pin";
 
+/* ---------------------------------------------------------------- názvy míst z OpenStreetMap, postupně na pozadí */
+const NM = {on: false, left: 0, why: "", n: 0};
+const unnamed = p => !nameOf(p).name && !p.nm && !nameOf(p).addr && !p.ad && p !== S.home && p.ty !== "HOME" && p.ty !== "WORK";
+const askItems = l => l.filter(unnamed).map(p => [p.key, p.la, p.lo]);
+function askNames() { if (!S.state.demo) api("addrq", {all: askItems([...S.places].sort((a, b) => b.ms - a.ms || b.n - a.n)).slice(0, 8000)}).then(pollNames).catch(() => {}); }
+/* místa, na která se právě dívám, mají přednost */
+function askFirst(l) { if (!S.state.demo) api("addrq", {first: askItems([...new Set(l)]).slice(0, 30)}).catch(() => {}); }
+const named = (key, la, lo, addr) => { const o = S.names.get(key); S.names.set(key, {...o, key, la, lo, addr}); };
+async function pollNames() {
+  if (document.hidden) return;
+  const r = await api("addrs", {n: NM.n}); for (const x of r.new) named(...x);
+  const ch = r.new.length || r.left !== NM.left || r.on !== NM.on || r.why !== NM.why;
+  Object.assign(NM, {on: r.on, left: r.left, why: r.why, n: r.n}); if (ch) S.onNames?.(r.new.length);
+}
+setInterval(() => pollNames().catch(() => {}), 4000);
+const namesText = () => {
+  if (!NM.left) return "Názvy míst jsou doplněné.";
+  const m = Math.ceil(NM.left / 4);
+  return `Bez názvu zbývá ${pl(NM.left, "místo", "místa", "míst")}. ` + (NM.why || `Doplňují se samy z OpenStreetMap, ještě asi ${m < 90 ? m + " min" : Math.round(m / 60) + " h"}${PHONE ? " s otevřenou aplikací" : " se spuštěnou aplikací"}.`);
+};
+const setNames = async on => { await api("set", {names: on}); S.state.names = NM.on = on; };
+
 /* ---------------------------------------------------------------- navigace */
 const PAGES = [["day", "Den po dni", "day"], ["places", "Místa", "pin"], ["photos", "Fotky", "image"], ["stats", "Statistiky", "chart"], ["cloud", "Cloud", "cloud"], ["settings", "Nastavení", "gear"]];
 const small = () => PHONE && (innerWidth < 720 || innerHeight < 520);
 function go(p) {
-  stopPage?.(); stopPage = null; S.page = p; closeMenu?.();
+  stopPage?.(); stopPage = null; S.onNames = null; S.page = p; closeMenu?.();
   document.body.classList.toggle("m", small()); topBar(p);
   $("#nav").innerHTML = PAGES.map(([k, n, i]) => `<button class="${k === p ? "on" : ""} ${k === "settings" ? "last" : ""}" data-k="${k}" ${k === p ? 'aria-current="page"' : ""}>${tile(i)}${n}</button>`).join("");
   $$("#nav button").forEach(b => b.onclick = () => { if (b.dataset.k === "places") S.place = null; go(b.dataset.k); });
@@ -130,7 +152,7 @@ const importFiles = guard(async () => { const e = !S.days.size; const r = await 
 window.nativeJob = id => guard(watch)(id);          // soubor přišel do telefonu přes Sdílet
 /* tiché uložení do cloudu po změně: když z cloudu přibyla data, okno se obnoví */
 setInterval(async () => {
-  try { const j = await api("job"); if (j.quiet && !j.on && j.id !== jobSeen) { jobSeen = j.id; if (j.error) toast("Synchronizace: " + j.error, true); else if (/dnů|fotek/.test(j.msg)) { await loadAll(); if ($("#modal").hidden && !$(".mday.full,.mday.pick")) go(S.page); } else { S.state = await api("state"); if (S.page === "cloud" && $("#modal").hidden) go("cloud"); } } } catch { /* aplikace se zavírá */ }
+  try { const j = await api("job"); if (j.quiet && !j.on && j.id !== jobSeen) { jobSeen = j.id; if (j.error) toast("Synchronizace: " + j.error, true); else if (/dnů|fotek|Názvů/.test(j.msg)) { await loadAll(); if ($("#modal").hidden && !$(".mday.full,.mday.pick")) go(S.page); } else { S.state = await api("state"); if (S.page === "cloud" && $("#modal").hidden) go("cloud"); } } } catch { /* aplikace se zavírá */ }
 }, 10000);
 
 /* ---------------------------------------------------------------- den po dni */
@@ -228,7 +250,7 @@ async function dayPage(main) {
     $(".strip", main).innerHTML = rec.track.map(t => { const a = (t.pts[0][0] - day0) / 864, b = (t.pts[t.pts.length - 1][0] - day0) / 864, p = t.k === "v" && placeAt(rec.segs[t.i]); return `<i style="left:${a}%;width:${b - a}%;background:${t.k === "v" ? `color-mix(in srgb,var(--accent) ${p === S.home ? 28 : 60}%,transparent)` : mode(t.m)[1]}"></i>`; }).join("");
     $(".dots", main).innerHTML = ph.map(p => `<i style="left:${(p.w - day0) / 864}%"></i>`).join("");
     $(".tags", main).innerHTML = [[km(sum.km), "route"], ...Object.entries(sum.m).filter(([, x]) => x[0] > .1).sort((a, b) => b[1][0] - a[1][0]).slice(0, 4).map(([m, x]) => [km(x[0]), mode(m)[2]]), ph.length ? [ph.length, "image"] : null].filter(Boolean).map(([t, i]) => `<span class="tag">${ic(i)}${t}</span>`).join("");
-    timeline(ph);
+    timeline(ph); askFirst(rec.segs.filter(g => g.k === "v").map(placeAt).filter(Boolean)); S.onNames = n => { if (n && my === seq) { timeline(ph); cur = -2; seek(S.t); } };
     const msg = $(".mapmsg", main); msg.hidden = !!(pts.length || ph.length); msg.textContent = "Pro tento den tu není žádný záznam.";
     const ll = [...pts.map(p => [p.la, p.lo]), ...ph.filter(p => p.la != null).map(p => [p.la, p.lo])];
     bounds = ll.length ? L.latLngBounds(ll) : null; map.invalidateSize(); fit();
@@ -282,26 +304,26 @@ function placesPage(main) {
   const box = $("#pp", main), SORT = [["ms", "Nejvíc času"], ["n", "Nejvíc návštěv"], ["last", "Naposledy"]]; let q = S.pq || "", sort = S.ps || "ms";
   function list() {
     if (S.place != null) { S.place = null; topBar("places"); }
-    box.innerHTML = `<div class="row" style="flex-wrap:nowrap"><input type="search" class="grow" placeholder="Kdy jsem byl v…" value="${esc(q)}" aria-label="Hledat místo">${ddHtml("sort", SORT, sort, "Řadit")}</div><div class="card list"></div><button class="btn" data-a>${ic("pin")}Zjistit adresy 20 nejčastějších</button>`;
+    box.innerHTML = `<div class="row" style="flex-wrap:nowrap"><input type="search" class="grow" placeholder="Kdy jsem byl v…" value="${esc(q)}" aria-label="Hledat místo">${ddHtml("sort", SORT, sort, "Řadit")}</div><div class="card nm"></div><div class="card list"></div>`;
     const fill = () => {
       const nrm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), k = nrm(q);
       const l = S.places.filter(p => !k || nrm(pname(p) + " " + paddr(p)).includes(k)).sort((a, b) => b[sort] - a[sort]);
-      $(".list", box).innerHTML = l.slice(0, 300).map(p => `<button class="pl" data-p="${p.i}"><span class="dot" style="background:var(--accent)">${ic(picon(p))}</span><span><b>${esc(pname(p))}</b><span class="muted">naposledy ${fmt(p.last * DAY, D.short)}</span></span><span class="r">${p.n}×<br><span class="muted">${p.ms ? hours(p.ms) : ""}</span></span></button>`).join("") + (l.length > 300 ? `<p class="muted" style="padding:8px">Zobrazeno 300 z ${nf(l.length)}. Upřesněte hledání.</p>` : "") || `<p class="muted" style="padding:8px">Nic takového tu není. Názvy míst si můžete doplnit sami, nebo je zjistit z adres.</p>`;
+      $(".list", box).innerHTML = l.slice(0, 300).map(p => `<button class="pl" data-p="${p.i}"><span class="dot" style="background:var(--accent)">${ic(picon(p))}</span><span><b>${esc(pname(p))}</b><span class="muted">naposledy ${fmt(p.last * DAY, D.short)}</span></span><span class="r">${p.n}×<br><span class="muted">${p.ms ? hours(p.ms) : ""}</span></span></button>`).join("") + (l.length > 300 ? `<p class="muted" style="padding:8px">Zobrazeno 300 z ${nf(l.length)}. Upřesněte hledání.</p>` : "") || `<p class="muted" style="padding:8px">Nic takového tu není. Názvy míst si můžete doplnit sami, nebo počkat, až se zjistí samy.</p>`;
       $$("[data-p]", box).forEach(b => b.onclick = () => detail(S.places[b.dataset.p]));
     };
     $("input", box).oninput = e => { q = S.pq = e.target.value; fill(); }; bindDd(box, "sort", SORT, v => { sort = S.ps = v; fill(); });
-    $("[data-a]", box).onclick = guard(async e => {
-      const b = e.currentTarget, todo = [...S.places].sort((a, c) => c.ms - a.ms || c.n - a.n).filter(p => !paddr(p) && !nameOf(p).addr && !p.ad).slice(0, 20); b.disabled = true;
-      if (S.state.demo) throw new Error("Na ukázce se adresy nezjišťují.");
-      for (let i = 0; i < todo.length && b.isConnected; i++) { b.textContent = `Zjišťuji ${i + 1} z ${todo.length}…`; await addr(todo[i]).catch(x => { if (!/nezná/.test(x.message)) throw x; }); }
-      if (b.isConnected) list();
-    });
+    const note = () => { const c = $(".nm", box); c.hidden = NM.on && !NM.left; c.innerHTML = NM.on ? `<span class="muted">${namesText()}</span>` : `<div class="row"><span class="muted grow">Názvy míst se samy nedoplňují.</span><button class="btn" data-a>${ic("pin")}Doplňovat</button></div>`; const b = $("[data-a]", c); if (b) b.onclick = guard(async () => { await setNames(true); note(); }); };
+    S.onNames = n => { note(); if (n) { const l = $(".list", box), y = l.scrollTop, z = box.scrollTop; fill(); l.scrollTop = y; box.scrollTop = z; } };
+    if (S.state.demo) $(".nm", box).hidden = true; else note();
     fill(); map.fitBounds(L.latLngBounds(S.places.filter(p => !k0(p)).map(p => [p.la, p.lo])).pad(.1), {maxZoom: 14, animate: false});
   }
   const k0 = p => S.home && S.places.length > 3 && geoDist(S.home.la, S.home.lo, p.la, p.lo) > 150;       // úvodní pohled: okolí domova
   async function addr(p) { const r = await api("address", {key: p.key, la: p.la, lo: p.lo}); S.names.set(p.key, {...nameOf(p), key: p.key, la: p.la, lo: p.lo, addr: r.addr}); }
+  let shown = null;
   function detail(p) {
-    if (S.place !== p.i) { S.place = p.i; topBar("places"); } box.scrollTop = 0; map.setView([p.la, p.lo], Math.max(15, map.getZoom()), {animate: false});
+    if (S.place !== p.i) { S.place = p.i; topBar("places"); } box.scrollTop = 0; if (shown !== p) { shown = p; askFirst([p]); }
+    const was = pname(p); S.onNames = () => { if (pname(p) !== was && !$("input", box).value && document.activeElement !== $("input", box)) detail(p); };
+    map.setView([p.la, p.lo], Math.max(15, map.getZoom()), {animate: false});
     const ph = S.photos.filter(x => x.la != null && geoDist(x.la, x.lo, p.la, p.lo) < .3), v = [...p.vis].reverse();
     box.innerHTML = `<div class="row backrow"><button class="btn" data-b>${ic("left")}Všechna místa</button></div><div class="card"><div class="row" style="flex-wrap:nowrap"><span class="dot" style="background:var(--accent)">${ic(picon(p))}</span><input type="text" class="grow" maxlength="80" value="${esc(nameOf(p).name || "")}" placeholder="${esc(pname(p))}" aria-label="Vlastní název místa"><button class="btn pri" data-s>Uložit</button></div>
       <p class="muted" style="margin:10px 0">${esc(paddr(p) || `${p.la.toFixed(5)}, ${p.lo.toFixed(5)}`)}</p><button class="btn" data-a>${ic("pin")}Zjistit adresu z OpenStreetMap</button>
@@ -403,11 +425,14 @@ function settingsPage(main) {
     <section class="card"><h2>Historie polohy</h2><p class="muted" style="margin-top:0">${d.length ? `${st.demo ? "Ukázková data" : pl(d.length, "den", "dny", "dnů")} od ${fmt(Math.min(...d) * DAY, D.short)} do ${fmt(Math.max(...d) * DAY, D.short)}.` : "Zatím nic není načteno."}</p>
       <ol class="steps"><li>${PHONE ? "" : "V telefonu: "}Nastavení › Poloha › Služby určování polohy › Časová osa › Exportovat data.</li><li>Soubor Timeline.json ${PHONE ? "" : "přeneste do počítače a "}načtěte${PHONE ? " tady" : " ho"}.</li><li>Příště stačí načíst nový export, přidá se k tomu, co už tu je.</li></ol><p class="muted">Umí i starší exporty Takeout, trasy GPX a zálohu .db. Jde vybrat víc souborů najednou.</p><button class="btn pri" data-i>${ic("plus")}Načíst soubory</button>${PHONE ? ` <button class="btn" data-loc>${ic("gear")}Nastavení polohy</button>` : ""}</section>
     <section class="card"><h2>Vzhled</h2><div class="row">${[["dark", "Tmavý"], ["light", "Světlý"], ["mussel", "Mušle"]].map(([k, n]) => `<button class="chip ${st.theme === k ? "on" : ""}" data-th="${k}">${n}</button>`).join("")}</div></section>
+    <section class="card"><h2>Názvy míst</h2><div class="row"><button class="chip ${st.names ? "on" : ""}" data-nm="1">Doplňovat samo</button><button class="chip ${st.names ? "" : "on"}" data-nm="">Vypnuto</button></div><p class="muted nmt" style="margin-bottom:0"></p></section>
     <section class="card"><h2>Záloha a data</h2><div class="kv"><span class="grow">Uložit celou databázi do souboru</span><button class="btn" data-e>${ic("save")}Zálohovat</button></div><div class="kv" style="padding-bottom:0"><span class="grow">Smazat všechna data v ${PHONE ? "tomto telefonu" : "tomto počítači"}<br><span class="muted">Soubor v cloudu ani fotky se nesmažou.</span></span><button class="btn bad" data-w>${ic("trash")}Smazat</button></div></section>
-    <section class="card"><h2>Soukromí</h2><p style="margin:0">Historie je uložená jen ${PHONE ? "v tomto telefonu" : "v tomto počítači"}, a pokud chcete, ve vašem cloudu. Aplikace nepoužívá žádné služby Google. OpenStreetMap dostává jen žádosti o výřezy mapy, a když kliknete na zjištění adresy, tak i souřadnice daného místa.</p></section></div></div>`;
+    <section class="card"><h2>Soukromí</h2><p style="margin:0">Historie je uložená jen ${PHONE ? "v tomto telefonu" : "v tomto počítači"}, a pokud chcete, ve vašem cloudu. Aplikace nepoužívá žádné služby Google. OpenStreetMap dostává žádosti o výřezy mapy, a pokud se doplňují názvy míst, tak i souřadnice míst bez názvu. Časy ani jména nikdy.</p></section></div></div>`;
   $("[data-i]", main).onclick = importFiles;
   const lo = $("[data-loc]", main); if (lo) lo.onclick = guard(() => api("open", {to: "location"}));
   $$("[data-th]", main).forEach(b => b.onclick = guard(async () => { await api("set", {theme: b.dataset.th}); S.state.theme = document.documentElement.dataset.theme = b.dataset.th; go("settings"); }));
+  const nt = S.onNames = () => $(".nmt", main).textContent = !S.state.names ? "Adresu pak zjistíte jen ručně u jednotlivých míst." : S.state.demo || !S.places.length ? "Po načtení historie se názvy zjistí z OpenStreetMap." : namesText() + " Pravidla OpenStreetMap dovolují 4 dotazy za minutu, otevřený den má přednost."; nt();
+  $$("[data-nm]", main).forEach(b => b.onclick = guard(async () => { await setNames(!!b.dataset.nm); go("settings"); }));
   $("[data-e]", main).onclick = guard(async () => { const r = await api("export"); if (r) toast("Uloženo: " + r.saved); });
   $("[data-w]", main).onclick = guard(async () => { if (await confirmBox("Smazat všechna data?", "Odtud zmizí historie polohy, názvy míst i seznam fotek. Vrátit to jde jen ze zálohy nebo z cloudu.", "Smazat vše")) { await api("wipe"); S.day = S.place = null; await loadAll(); go("day"); } });
 }

@@ -5,7 +5,7 @@ import sys
 import threading
 from pathlib import Path
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 APP = "Časová osa"
 SLUG = "casova-osa"
 REPO = "https://github.com/krovak1/casovaosa"
@@ -25,7 +25,7 @@ else:
 for _d in (DATA, CONF, CACHE):
     _d.mkdir(parents=True, exist_ok=True)
 
-DEFAULTS = {"theme": "dark", "dirs": {}, "autosync": "", "folders": {}}
+DEFAULTS = {"theme": "dark", "dirs": {}, "autosync": "", "folders": {}, "names": True}
 _lock = threading.RLock()
 
 

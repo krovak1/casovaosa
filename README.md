@@ -6,7 +6,7 @@ Kde jsem byl den po dni, na mapě OpenStreetMap a s vlastními fotkami. Pro Linu
 
 ## Co umí
 - **Den po dni:** kalendář, trasa podle dopravy, přehrávání dne, fotky na trase, tento den v minulosti, export do GPX
-- **Místa:** kdy jsem kde byl naposledy, všechny návštěvy, vlastní názvy, adresy z OpenStreetMap
+- **Místa:** kdy jsem kde byl naposledy, všechny návštěvy, vlastní názvy, místa bez názvu se sama pojmenují podle OpenStreetMap
 - **Fotky:** na mapě i v mřížce, z OneDrivu, pCloudu nebo ze složky v počítači
 - **Statistiky:** po letech, měsících, dnech v týdnu a hodinách, doprava, čas doma a v práci, rekordy
 - **Cloud:** databáze `casovaosa.db` ve složce, kterou si vyberete na OneDrivu, pCloudu nebo vlastním serveru (WebDAV). Počítače i [telefon](https://github.com/krovak1/casovaosa-android) si změny slučují
@@ -22,7 +22,7 @@ V telefonu s Androidem: Nastavení › Poloha › Služby určování polohy ›
 Každý další export se přidá k tomu, co už v databázi je.
 
 ## Soukromí
-Data jsou jen v počítači, případně ve vlastním cloudu. Žádné služby ani API Google. OpenStreetMap dostává žádosti o výřezy mapy a na vyžádání souřadnice místa kvůli adrese.
+Data jsou jen v počítači, případně ve vlastním cloudu. Žádné služby ani API Google. OpenStreetMap dostává žádosti o výřezy mapy a souřadnice míst bez názvu, aby je šlo pojmenovat (jde vypnout). Aplikace dodržuje [pravidla služby Nominatim](https://operations.osmfoundation.org/policies/nominatim/): nejvýš 4 dotazy za minutu, na otevřený den nejvýš 1 za sekundu.
 
 ## Sestavení
 `vse.sh` (Windows `vse.bat`) nahraje změny a zveřejní vydání. `build.sh` vytvoří DEB, RPM a balíček pro Arch, `build.bat` program a instalátor pro Windows. Testy: `python3 tests/test_vse.py`.

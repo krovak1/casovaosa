@@ -78,11 +78,17 @@ class DB:
         with self.lock:
             return [dict(zip(("key", "la", "lo", "name", "addr"), r)) for r in self.c.execute("SELECT key,la,lo,name,addr FROM places")]
 
+    def addr(self, key):
+        with self.lock:
+            r = self.c.execute("SELECT addr FROM places WHERE key=?", (key,)).fetchone()
+        return r[0] if r else ""
+
     def name(self, key, la, lo, name=None, addr=None):
         with self.lock, self.c:
-            r = self.c.execute("SELECT name,addr FROM places WHERE key=?", (key,)).fetchone() or ("", "")
+            r = self.c.execute("SELECT name,addr,upd FROM places WHERE key=?", (key,)).fetchone() or ("", "", 0)
+            # upd patří vlastnímu názvu: automatická adresa nesmí při slučování přebít název z jiného zařízení
             self.c.execute("REPLACE INTO places VALUES(?,?,?,?,?,?)",
-                           (key, la, lo, r[0] if name is None else name, r[1] if addr is None else addr, time.time()))
+                           (key, la, lo, r[0] if name is None else name, r[1] if addr is None else addr, r[2] if name is None else time.time()))
         self.touch()
 
     # -- fotky
@@ -151,7 +157,7 @@ class DB:
             if f.read(16) != b"SQLite format 3\0":
                 raise geo.FormatError("Soubor není databáze Časové osy.")
         o = sqlite3.connect(f"file:{str(path).replace('?', '%3f').replace('#', '%23')}?mode=ro", uri=True)
-        n = self.pics = 0           # pics: kolik cloudů má novější seznam fotek
+        n = self.pics = self.addrs = 0           # pics: kolik cloudů má novější seznam fotek, addrs: kolik přibylo adres míst
         try:
             with self.lock, self.c:
                 for d, data, upd in o.execute("SELECT d,data,upd FROM days"):
@@ -172,7 +178,12 @@ class DB:
                         self._put(int(d), m, max(upd, r[1]))
                         n += 1
                 for row in o.execute("SELECT key,la,lo,name,addr,upd FROM places"):
-                    self.c.execute("INSERT INTO places VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET name=excluded.name,addr=excluded.addr,upd=excluded.upd WHERE excluded.upd>places.upd", row)
+                    r = self.c.execute("SELECT name,addr,upd FROM places WHERE key=?", (row[0],)).fetchone() or ("", "", -1)
+                    win = row if row[5] > r[2] else (*row[:3], *r)
+                    new = (*win[:4], win[4] or row[4] or r[1], win[5])
+                    self.addrs += bool(new[4] and not r[1])
+                    if new[3:] != tuple(r):
+                        self.c.execute("REPLACE INTO places VALUES(?,?,?,?,?,?)", new)
                 # u každého cloudu platí novější procházení fotek
                 have = dict(self.c.execute("SELECT src,MAX(upd) FROM photos GROUP BY src"))
                 for src, upd in o.execute("SELECT src,MAX(upd) FROM photos WHERE src NOT IN ('local','phone','demo') GROUP BY src").fetchall():

@@ -369,6 +369,69 @@ def test_cloud():
     srv.shutdown()
 
 
+def test_nazvy():
+    """Názvy míst se doplňují samy, otevřený den první, na nic se neptá dvakrát a výpadek nevadí."""
+    from casova_osa_app import names
+    hits, bad = [], [0]
+
+    class N(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            la = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["lat"][0]
+            hits.append((la, time.monotonic(), self.headers["User-Agent"]))
+            b = json.dumps({"error": "Unable to geocode"} if la == "3.0" else {"name": "", "address": {"road": "Ulice", "house_number": la, "city": "Brno"}}).encode()
+            self.send_response(429 if bad[0] else 200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), N)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    assert (names.FAST, names.SLOW) == (1.1, 15.0), "pravidla Nominatim: nejvýš 1 za sekundu, dlouhodobě 4 za minutu"
+    names.URL, names.FAST, names.SLOW = f"http://127.0.0.1:{srv.server_port}/reverse", .05, .3
+    db, saved = DB(TMP / "n.db"), []
+    x = names.Names(db, lambda: saved.append(1))
+
+    def until(f):
+        for _ in range(400):
+            if f():
+                return
+            time.sleep(.02)
+        raise AssertionError((hits, x.state(0)))
+    config.update(names=False)
+    x.queue(rest=[[str(i), i, 16] for i in range(1, 7)])
+    time.sleep(.3)
+    assert not hits and x.state(0)["left"] == 6 and not x.state(0)["on"], "vypnuté se neptá"
+    config.update(names=True)
+    x.queue(first=[["5", 5, 16]])
+    until(lambda: x.state(0)["left"] == 0)
+    assert [h[0] for h in hits] == ["5.0", "1.0", "2.0", "3.0", "4.0", "6.0"], hits
+    assert min(b[1] - a[1] for a, b in zip(hits[1:], hits[2:])) >= .28 and "CasovaOsa" in hits[0][2]
+    assert db.addr("5") == "Ulice 5.0, Brno" and [r[0] for r in x.state(4)["new"]] == ["6"] and db.get("noaddr") == ["3"]
+    until(lambda: saved == [1])
+    x.queue(rest=[[str(i), i, 16] for i in range(1, 7)])
+    until(lambda: x.state(0)["left"] == 0)
+    assert len(hits) == 6, "podruhé se neptá"
+    bad[0] = 1
+    x.queue(rest=[["9", 9, 16]])
+    until(lambda: x.why)
+    time.sleep(.5)
+    assert len(hits) == 7 and "za hodinu" in x.why and x.state(0)["left"] == 1, "po odmítnutí se nesmí dotírat"
+    # adresa z jednoho zařízení a vlastní název z druhého: zůstane obojí, ať se slučuje v kterémkoli pořadí
+    a, b = DB(TMP / "na.db"), DB(TMP / "nb.db")
+    b.name("K", 1, 2, name="Chata")
+    time.sleep(.01)
+    a.name("K", 1, 2, addr="Lesní 1")
+    a.snapshot(TMP / "sa.db")
+    b.snapshot(TMP / "sb.db")
+    a.merge_file(TMP / "sb.db")
+    b.merge_file(TMP / "sa.db")
+    want = [{"key": "K", "la": 1, "lo": 2, "name": "Chata", "addr": "Lesní 1"}]
+    assert a.names() == want == b.names() and (a.addrs, b.addrs) == (0, 1), (a.names(), b.names())
+    srv.shutdown()
+
+
 def test_jen_fotky():
     db = DB(TMP / "f.db")
     ph = [{"id": f"od:{i}", "w": W + i * 1200, "la": 49.2 + (i // 3) * .05, "lo": 16.6, "name": "x", "ref": {}} for i in range(6)]

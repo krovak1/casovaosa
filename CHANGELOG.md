@@ -1,5 +1,11 @@
 # Změny
 
+## 1.0.3
+- Místa bez názvu se po načtení historie sama pojmenují podle OpenStreetMap, postupně od nejnavštěvovanějších
+- Otevřený den má přednost, jeho místa se pojmenují během chvilky
+- Doplňování jde vypnout v Nastavení
+- Vlastní název místa se při synchronizaci neztratí
+
 ## 1.0.2
 - Fotky jsou vidět hned po nalezení, čas a poloha se doplní potom
 - Fotka bez GPS se na mapě ukáže tam, kde jste podle historie v tu chvíli byli

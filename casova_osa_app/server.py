@@ -14,11 +14,11 @@ from pathlib import Path
 
 from . import cloud, config, demo, geo, photos
 from .db import DB
+from .names import Names
 
 WEB = Path(__file__).parent / "web"
 THUMBS = config.CACHE / "nahledy"
 THUMBS.mkdir(exist_ok=True)
-_nom, _last = threading.Lock(), [0.0]
 
 
 class Core:
@@ -30,6 +30,7 @@ class Core:
         self.key = secrets.token_urlsafe(24)
         self.job, self.cancel, self.lock = {"id": 0, "on": False}, threading.Event(), threading.Lock()
         self.timer = None
+        self.names = Names(self.db, self.autosync)
 
     # -- úlohy na pozadí
     def start(self, kind, fn, quiet=False):
@@ -143,7 +144,7 @@ class Core:
             self.db.set("last-" + sid, time.time())
         finally:
             tmp.unlink(missing_ok=True)
-        return f"Databáze je synchronizovaná, cloud: {s.title}." + (f" Z cloudu přibylo nebo se změnilo dnů: {n}." if n else "") + (" Seznam fotek je aktualizovaný." if fresh and self.db.pics else "")
+        return f"Databáze je synchronizovaná, cloud: {s.title}." + (f" Z cloudu přibylo nebo se změnilo dnů: {n}." if n else "") + (" Seznam fotek je aktualizovaný." if fresh and self.db.pics else "") + (f" Názvů míst přibylo: {self.db.addrs}." if fresh and self.db.addrs else "")
 
     # -- fotky
     def image(self, pid, big):
@@ -225,20 +226,15 @@ class Core:
         self.autosync(20)
 
     def do_address(self, a):
-        """Adresa z OpenStreetMap (Nominatim). Jen na vyžádání, nejvýš jeden dotaz za sekundu."""
-        with _nom:
-            time.sleep(max(0, 1.1 - (time.monotonic() - _last[0])))
-            _last[0] = time.monotonic()
-            q = urllib.parse.urlencode({"format": "jsonv2", "lat": float(a["la"]), "lon": float(a["lo"]), "zoom": 18, "accept-language": "cs"})
-            j = json.loads(cloud.request("https://nominatim.openstreetmap.org/reverse?" + q, limit=500000)[0])
-        d = j.get("address") or {}
-        street = " ".join(x for x in (d.get("road") or d.get("suburb") or d.get("hamlet"), d.get("house_number")) if x)
-        town = d.get("city") or d.get("town") or d.get("village") or d.get("municipality") or ""
-        addr = ", ".join(x for x in (j.get("name") if j.get("name") != d.get("road") else "", street, town) if x) or j.get("display_name", "")
-        if not addr:
-            raise cloud.CloudError("Pro tohle místo OpenStreetMap adresu nezná.")
-        self.db.name(str(a["key"]), float(a["la"]), float(a["lo"]), addr=addr)
-        return {"addr": addr}
+        """Adresa jednoho místa na kliknutí."""
+        return {"addr": self.names.ask(str(a["key"]), float(a["la"]), float(a["lo"]))}
+
+    def do_addrq(self, a):
+        """Místa bez názvu: all = všechna podle důležitosti, first = ta, na která se uživatel právě dívá."""
+        self.names.queue(a.get("first"), a.get("all"))
+
+    def do_addrs(self, a):
+        return self.names.state(int(a.get("n", 0)))
 
     def do_import(self, a):
         files = self.pick("files")
@@ -251,6 +247,7 @@ class Core:
 
     def do_wipe(self, a):
         config.update(autosync="")
+        self.names.queue([], [])
         self.db.wipe()
         for f in THUMBS.iterdir():
             f.unlink(missing_ok=True)
@@ -299,7 +296,7 @@ class Core:
         return {"job": self.start("sync", lambda j: self.sync(a["src"]))}
 
     def do_set(self, a):
-        config.update(**{k: a[k] for k in ("theme", "autosync") if k in a})
+        config.update(**{k: a[k] for k in ("theme", "autosync", "names") if k in a})
         if a.get("autosync"):
             self.autosync(1)
 
