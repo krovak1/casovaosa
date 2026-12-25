@@ -17,7 +17,7 @@ from .db import DB
 from .names import Names
 
 WEB = Path(__file__).parent / "web"
-OVERPASS = "https://overpass-api.de/api/interpreter"
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]     # druhý, když je první přetížený
 WIKI = "https://cs.wikipedia.org/w/api.php"
 THUMBS = config.CACHE / "nahledy"
 THUMBS.mkdir(exist_ok=True)
@@ -255,10 +255,13 @@ class Core:
         """Podniky a místa v okolí z OpenStreetMap, když se uživatel rozhoduje, kde byl."""
         la, lo = float(a["la"]), float(a["lo"])
         q = (f'[out:json][timeout:15];nwr(around:100,{la:.5f},{lo:.5f})["name"][~"^(shop|amenity|leisure|tourism|office|craft|healthcare|historic|railway)$"~"."];out center tags 80;')
-        try:
-            j = json.loads(cloud.request(OVERPASS + "?" + urllib.parse.urlencode({"data": q}), limit=3000000, timeout=25)[0])
-        except ValueError:
-            raise cloud.CloudError("OpenStreetMap odpověděla nesrozumitelně.") from None
+        for i, url in enumerate(OVERPASS):
+            try:
+                j = json.loads(cloud.request(url + "?" + urllib.parse.urlencode({"data": q}), limit=3000000, timeout=12)[0])
+                break
+            except (cloud.CloudError, ValueError) as e:
+                if i == len(OVERPASS) - 1:
+                    raise cloud.CloudError("Podniky v okolí se teď nepodařilo zjistit.") from e
         out = []
         for e in j.get("elements") or []:
             t, c = e.get("tags") or {}, e if "lat" in e else e.get("center") or {}
