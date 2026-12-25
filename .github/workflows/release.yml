@@ -18,6 +18,9 @@ jobs:
       - run: dnf install -y rpm-build dpkg python3 tar gzip findutils xorg-x11-server-Xvfb
       - uses: actions/checkout@v4
       - run: python3 tests/test_vse.py
+      - name: Skutečná Wikipedie a OpenStreetMap
+        continue-on-error: true
+        run: python3 tests/zive.py
       - run: bash build.sh
       - name: Zkouška nainstalovaného balíčku
         run: |

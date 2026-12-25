@@ -69,6 +69,10 @@ class DB:
             self.touch()
         return n
 
+    def between(self, a, b):
+        with self.lock:
+            return [(d, json.loads(s)) for d, s in self.c.execute("SELECT d,data FROM days WHERE d BETWEEN ? AND ? ORDER BY d", (a, b))]
+
     def sums(self):
         with self.lock:
             return self.c.execute("SELECT d,sum FROM days ORDER BY d").fetchall()

@@ -24,6 +24,7 @@ const photoUrl = (id, big) => `/photo?k=${KEY}&s=${big ? "l" : "m"}&id=${encodeU
 
 const I = {
   down: '<path d="m6 9 6 6 6-6"/>', check: '<path d="m5 12 5 5L20 7"/>', server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/>', phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>', db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.700 3.600 3 8 3s8-1.300 8-3V5M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3"/>',
+  mix: '<path d="M3 6h4l10 12h4M3 18h4l3-3.600M14 9.600 17 6h4M18 3l3 3-3 3M18 15l3 3-3 3"/>', years: '<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3 2"/>',
   day: '<path d="M8 2v4M16 2v4M3 9h18"/><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M12 13v3l2 1"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4-4L5 21"/>',
@@ -43,7 +44,7 @@ const I = {
   open: '<path d="M14 3h7v7M21 3l-9 9M19 14v6H4V5h6"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>', disk: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18M7 17h.01"/>', all: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n] || I.pin}</svg>`;
-const TILE = {day: ["#14b8a6", "#0ea5e9"], pin: ["#f97316", "#f59e0b"], image: ["#ec4899", "#f59e0b"], chart: ["#22c55e", "#14b8a6"], cloud: ["#38bdf8", "#2563eb"], gear: ["#64748b", "#475569"], disk: ["#8b5cf6", "#6366f1"], phone: ["#8b5cf6", "#6366f1"], server: ["#64748b", "#334155"], db: ["#14b8a6", "#0ea5e9"]};
+const TILE = {home: ["#f43f5e", "#f97316"], years: ["#8b5cf6", "#0ea5e9"], day: ["#14b8a6", "#0ea5e9"], pin: ["#f97316", "#f59e0b"], image: ["#ec4899", "#f59e0b"], chart: ["#22c55e", "#14b8a6"], cloud: ["#38bdf8", "#2563eb"], gear: ["#64748b", "#475569"], disk: ["#8b5cf6", "#6366f1"], phone: ["#8b5cf6", "#6366f1"], server: ["#64748b", "#334155"], db: ["#14b8a6", "#0ea5e9"]};
 const tile = n => `<span class="tile" style="background:linear-gradient(135deg,${TILE[n]})">${ic(n)}</span>`;
 const MODE = {
   walk: ["Pěšky", "#16a34a", "walk"], run: ["Běh", "#65a30d", "run"], bike: ["Na kole", "#d97706", "bike"], car: ["Autem", "#2f7de1", "car"], moto: ["Na motorce", "#6366f1", "bike"],

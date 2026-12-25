@@ -17,6 +17,7 @@ from .db import DB
 from .names import Names
 
 WEB = Path(__file__).parent / "web"
+WIKI = "https://cs.wikipedia.org/w/api.php"
 THUMBS = config.CACHE / "nahledy"
 THUMBS.mkdir(exist_ok=True)
 
@@ -221,6 +222,27 @@ class Core:
         rec = self.db.day(d) or {"segs": [], "pts": []}
         return {"segs": rec["segs"], "track": geo.track(d, rec)}
 
+    def do_year(self, a):
+        """Zředěné trasy všech dnů: [[den, [[doprava, [čas, la, lo]…]…]]…]."""
+        return [[d, [[t["m"], *geo.thin(t["pts"])] for t in geo.track(d, rec) if t["k"] == "a"]] for d, rec in self.db.between(int(a["from"]), int(a["to"]))]
+
+    def do_wiki(self, a):
+        """Zajímavost o okolí místa z české Wikipedie. Každé místo se zjišťuje jen jednou."""
+        if not config.load()["wiki"] or self.db.get("demo"):
+            return None
+        key, have = str(a["key"]), self.db.get("wiki") or {}
+        if key not in have:
+            q = urllib.parse.urlencode({"action": "query", "format": "json", "formatversion": 2, "generator": "geosearch", "ggsradius": 1500, "ggslimit": 6,
+                                        "ggscoord": f"{float(a['la']):.3f}|{float(a['lo']):.3f}", "prop": "extracts", "exintro": 1, "explaintext": 1, "exchars": 320, "exlimit": 6})
+            try:
+                j = json.loads(cloud.request(WIKI + "?" + q, limit=500000, timeout=15)[0])
+            except (cloud.CloudError, ValueError):
+                return None
+            best = max(((j.get("query") or {}).get("pages") or []), key=lambda p: len(p.get("extract") or ""), default={})
+            have[key] = {"id": best["pageid"], "title": best["title"], "text": best["extract"].strip()} if len(best.get("extract") or "") > 80 else None
+            self.db.set("wiki", have)
+        return have[key]
+
     def do_name(self, a):
         self.db.name(str(a["key"]), float(a["la"]), float(a["lo"]), a.get("name"), a.get("addr"))
         self.autosync(20)
@@ -296,7 +318,7 @@ class Core:
         return {"job": self.start("sync", lambda j: self.sync(a["src"]))}
 
     def do_set(self, a):
-        config.update(**{k: a[k] for k in ("theme", "autosync", "names") if k in a})
+        config.update(**{k: a[k] for k in ("theme", "autosync", "names", "wiki") if k in a})
         if a.get("autosync"):
             self.autosync(1)
 
@@ -313,7 +335,7 @@ class Core:
         if p:
             u = p["ref"].get("web") or {"local": Path(p["ref"].get("path", "/")).absolute().as_uri(), "pc": "https://my.pcloud.com/"}.get(p["src"], "")
         else:
-            u = {"osm": "https://www.openstreetmap.org/copyright", "repo": config.REPO}.get(a.get("to"), "")
+            u = {"osm": "https://www.openstreetmap.org/copyright", "repo": config.REPO, "wiki": f"https://cs.wikipedia.org/?curid={int(a.get('id') or 0)}"}.get(a.get("to"), "")
         if u.startswith(("https://", "file:")):
             self.open_url(u)
 

@@ -413,6 +413,16 @@ def track(d, rec):
     return out
 
 
+def thin(pts):
+    """Zředí trasu pro pohled na celý rok: krátká po 120 m, dlouhá nejvýš asi 40 bodů."""
+    step = max(.12, sum(dist(*a[1:], *b[1:]) for a, b in zip(pts, pts[1:])) / 40)
+    out = [pts[0]]
+    for p in pts[1:-1]:
+        if dist(*out[-1][1:], *p[1:]) >= step:
+            out.append(p)
+    return out + [pts[-1]]
+
+
 def to_gpx(d, rec, name):
     from xml.sax.saxutils import escape
     o = ['<?xml version="1.0" encoding="UTF-8"?>', '<gpx version="1.1" creator="Časová osa" xmlns="http://www.topografix.com/GPX/1/1">']

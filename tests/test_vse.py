@@ -432,6 +432,40 @@ def test_nazvy():
     srv.shutdown()
 
 
+def test_rok_a_wiki():
+    c, hits = server.Core(), []
+    c.db = DB(TMP / "r.db")
+    c.db.add_days(geo.parse(put("rok.json", android)))
+    y = c.do_year({"from": D - 5, "to": D + 400})
+    assert [d for d, _ in y] == [d for d, _ in c.db.sums()] and all(t[0] and len(t) > 2 for _, l in y for t in l) and c.do_year({"from": 0, "to": 9}) == []
+    p = [[i, 49 + i * .0001, 16] for i in range(5000)]
+    assert len(geo.thin(p)) < 45 and geo.thin(p)[0] == p[0] and geo.thin(p)[-1] == p[-1] and geo.thin(p[:2]) == p[:2]
+
+    class W_(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            hits.append(q["ggscoord"][0])
+            b = json.dumps({"query": {"pages": [] if q["ggscoord"][0].startswith("1") else [{"pageid": 5, "title": "Zastávka", "index": 1, "extract": "Krátké."}, {"pageid": 7, "title": "Zámek Lednice", "index": 2, "extract": "Zámek " * 30}]}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), W_)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    old, server.WIKI = server.WIKI, f"http://127.0.0.1:{srv.server_port}/w"
+    a = {"key": "L", "la": 48.80212, "lo": 16.80587}
+    assert c.do_wiki(a)["title"] == "Zámek Lednice" and c.do_wiki(a)["id"] == 7 and hits == ["48.802|16.806"], hits
+    assert c.do_wiki({"key": "N", "la": 1, "lo": 2}) is None and c.do_wiki({"key": "N", "la": 1, "lo": 2}) is None and len(hits) == 2
+    config.update(wiki=False)
+    assert c.do_wiki({**a, "key": "X"}) is None and len(hits) == 2
+    config.update(wiki=True)
+    srv.shutdown()
+    server.WIKI = old
+
+
 def test_jen_fotky():
     db = DB(TMP / "f.db")
     ph = [{"id": f"od:{i}", "w": W + i * 1200, "la": 49.2 + (i // 3) * .05, "lo": 16.6, "name": "x", "ref": {}} for i in range(6)]

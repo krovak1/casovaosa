@@ -1,5 +1,10 @@
 # Změny
 
+## 1.1.0
+- Nová karta Domů: Tento den v historii, náhodné vzpomínky na výlety, dny, měsíce a místa s přehráním fotek přes celé okno
+- „Víte, že…“: zajímavosti z vlastních statistik a z Wikipedie k místům, kde jste byli (jde vypnout v Nastavení)
+- Nová karta Rok po roku: celý rok se přehraje na mapě den za dnem, výlety zpomalí a mapa za nimi popojede
+
 ## 1.0.3
 - Místa bez názvu se po načtení historie sama pojmenují podle OpenStreetMap, postupně od nejnavštěvovanějších
 - Otevřený den má přednost, jeho místa se pojmenují během chvilky
