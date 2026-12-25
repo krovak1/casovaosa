@@ -3,7 +3,9 @@ const S = {days: new Map(), photos: [], byDay: new Map(), names: new Map(), plac
 let stopPage = null;
 
 /* ---------------------------------------------------------------- data */
+const lastDay = () => Math.max(-1e9, ...S.days.keys(), ...S.photos.slice(-1).map(p => Math.floor(p.w / DAY)));
 async function loadAll() {
+  const was = lastDay();
   const [st, x] = await Promise.all([api("state"), api("days")]);
   S.state = st; document.documentElement.dataset.theme = st.theme; $("#ver").textContent = "v" + st.version;
   S.days = new Map(x.days); S.names = new Map(x.names.map(n => [n.key, n]));
@@ -11,6 +13,7 @@ async function loadAll() {
   S.byDay = new Map();
   for (const p of S.photos) { const d = Math.floor(p.w / DAY); (S.byDay.get(d) || S.byDay.set(d, []).get(d)).push(p); }
   for (const [d, s] of S.days) s.photoOnly = s.v.some(v => v.g === 2);
+  if (S.day === was && lastDay() !== was) S.day = null;              // kdo měl otevřený nejnovější den, uvidí ten, který mezitím přibyl
   buildPlaces(); S.far = new Map(); S.trips = null; S.ytr = new Map(); askNames();
   /* fotka bez GPS patří tam, kde jsem v tu chvíli podle historie byl */
   for (const p of S.photos) if (p.la == null) { const v = S.days.get(Math.floor(p.w / DAY))?.v.find(v => v.g !== 2 && p.w >= v.s && p.w <= v.e); if (v) { p.la = v.la; p.lo = v.lo; } }
@@ -160,7 +163,7 @@ setInterval(async () => {
 /* ---------------------------------------------------------------- den po dni */
 async function dayPage(main) {
   if (!S.days.size && !S.photos.length) return emptyPage(main, "Den po dni");
-  if (S.day == null) S.day = Math.max(...S.days.keys(), ...S.photos.slice(-1).map(p => Math.floor(p.w / DAY)));
+  if (S.day == null) S.day = lastDay();
   const mob = small(), SPEEDS = [[60, "1 min/s"], [600, "10 min/s"], [1800, "30 min/s"], [3600, "1 h/s"]], TICKS = [0, 3, 6, 9, 12, 15, 18, 21, 24].map(h => `<span style="left:${h / .24}%">${h}</span>`).join("");
   if (mob) main.innerHTML = `<div class="mday"><div class="drow"><button class="ib" data-prev aria-label="Předchozí den">${ic("left")}</button><button class="daytitle"></button><button class="ib" data-next aria-label="Další den">${ic("right")}</button></div>
     <div class="mleft"><div class="mapbox"><div class="map"></div><div class="mapmsg" hidden></div><div class="mbtn"><button data-full aria-label="Mapa přes celou obrazovku">${ic("all")}</button><button data-fit aria-label="Celý den na mapě">${ic("route")}</button></div></div>
