@@ -165,13 +165,13 @@ async function dayPage(main) {
   if (!S.days.size && !S.photos.length) return emptyPage(main, "Den po dni");
   if (S.day == null) S.day = lastDay();
   const mob = small(), SPEEDS = [[60, "1 min/s"], [600, "10 min/s"], [1800, "30 min/s"], [3600, "1 h/s"]], TICKS = [0, 3, 6, 9, 12, 15, 18, 21, 24].map(h => `<span style="left:${h / .24}%">${h}</span>`).join("");
-  if (mob) main.innerHTML = `<div class="mday"><div class="drow"><button class="ib" data-prev aria-label="Předchozí den">${ic("left")}</button><button class="daytitle"></button><button class="ib" data-next aria-label="Další den">${ic("right")}</button></div>
+  if (mob) main.innerHTML = `<div class="mday"><div class="drow"><button class="ib" data-prev aria-label="Předchozí den">${ic("left")}</button><button class="daytitle"></button><button class="chip tod" data-tod hidden>Dnes</button><button class="ib" data-next aria-label="Další den">${ic("right")}</button></div>
     <div class="mleft"><div class="mapbox"><div class="map"></div><div class="mapmsg" hidden></div><div class="mbtn"><button data-full aria-label="Mapa přes celou obrazovku">${ic("all")}</button><button data-fit aria-label="Celý den na mapě">${ic("route")}</button></div></div>
     <section class="deck"><div class="lcd"><div class="clock">12:00</div><div class="grow"><div class="where"></div><div class="sub"></div></div><button class="play"></button></div><div class="scrub"><div class="strip"></div><div class="dots"></div><input type="range" min="0" max="86399" step="1" aria-label="Čas dne"><div class="ticks">${TICKS}</div></div></section></div>
     <div class="mscroll"><div class="card cal"></div><div class="row"><div class="tags grow"></div>${ddHtml("speed", SPEEDS, S.speed, "Rychlost přehrávání")}<button class="ib" data-gpx aria-label="Uložit trasu dne jako GPX">${ic("save")}</button></div><div class="pastbox"></div><div class="card list"></div></div></div>`;
   else main.innerHTML = `<section class="deck"><div class="lcd"><div class="clock">12:00</div><div class="grow"><div class="where"></div><div class="sub"></div></div><div class="tags"></div></div>
     <div class="scrub"><div class="strip"></div><div class="dots"></div><input type="range" min="0" max="86399" step="1" aria-label="Čas dne"><div class="ticks">${TICKS}</div></div>
-    <div class="ctl"><button class="ib" data-prev aria-label="Předchozí den" data-tip="Předchozí den">${ic("left")}</button><button class="play" aria-label="Přehrát den"></button><button class="ib" data-next aria-label="Další den" data-tip="Další den">${ic("right")}</button><button class="daytitle"></button><span class="grow"></span>
+    <div class="ctl"><button class="ib" data-prev aria-label="Předchozí den" data-tip="Předchozí den">${ic("left")}</button><button class="play" aria-label="Přehrát den"></button><button class="ib" data-next aria-label="Další den" data-tip="Další den">${ic("right")}</button><button class="daytitle"></button><button class="chip tod" data-tod hidden>Dnes</button><span class="grow"></span>
     <button class="ib" data-fit aria-label="Celý den na mapě" data-tip="Celý den na mapě">${ic("all")}</button><button class="ib" data-gpx aria-label="Uložit trasu dne jako GPX" data-tip="Uložit trasu dne jako GPX">${ic("save")}</button>${ddHtml("speed", SPEEDS, S.speed, "Rychlost přehrávání")}</div></section>
     <div class="cols"><div class="col"><div class="card cal"></div><div class="pastbox"></div><div class="card list"></div></div><div class="mapbox"><div class="map"></div><div class="mapmsg" hidden></div></div></div>`;
   const map = newMap($(".map", main)), base = L.layerGroup().addTo(map), done = L.layerGroup().addTo(map), pl_ = new PhotoLayer(map);
@@ -237,6 +237,7 @@ async function dayPage(main) {
   }
   async function open(d) {
     const my = ++seq, want = S.want; S.want = null; play(false); S.day = d; calM = [year(d), monthOf(d)]; calendar(); past();
+    $("[data-tod]", main).hidden = d === today();
     $(".daytitle", main).textContent = fmt(d * DAY, mob ? {k: "lm", o: {weekday: "long", day: "numeric", month: "numeric", year: "numeric"}} : D.long);
     const r = await api("day", {d}); if (my !== seq) return;
     rec = r; pts = []; rec.track.forEach((t, i) => t.pts.forEach(p => pts.push({t: p[0], la: p[1], lo: p[2], tr: i})));
@@ -283,6 +284,7 @@ async function dayPage(main) {
   }
   const step = k => { const all = [...new Set([...S.days.keys(), ...S.byDay.keys()])].sort((a, b) => a - b), n = k > 0 ? all.find(d => d > S.day) : all.filter(d => d < S.day).pop(); if (n != null) open(n); };
   playB.onclick = () => play(!playing); inp.oninput = () => { play(false); seek(+inp.value, true); };
+  $("[data-tod]", main).onclick = goToday;
   $("[data-prev]", main).onclick = () => step(-1); $("[data-next]", main).onclick = () => step(1); $("[data-fit]", main).onclick = fit;
   $("[data-gpx]", main).onclick = guard(async () => { const r = await api("export", {d: S.day}); if (r) toast("Uloženo: " + r.saved); });
   bindDd(main, "speed", SPEEDS, v => S.speed = v);

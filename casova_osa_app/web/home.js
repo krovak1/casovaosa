@@ -105,6 +105,37 @@ const KIND = {trip: "route", day: "image", month: "day", place: "pin", otd: "day
 const memCard = (m, i) => `<button class="mem" data-mem="${i}">${sketch(m.a, m.b)}${m.ph.length ? `<img alt="" loading="lazy" src="${esc(photoUrl(m.ph[Math.floor(m.ph.length / 2)].id))}">` : ""}<span class="mt"><i>${ic(KIND[m.kind])}</i><b>${esc(m.title)}</b><small>${esc(m.sub)}</small></span></button>`;
 
 const followHint = () => PHONE && S.state.follow && !S.state.follow.on && !S.state.demo && S.state.hint !== false ? `<div class="card ask"><b>Zapisovat polohu automaticky</b><div class="muted">Telefon bude sám zaznamenávat, kde jste byli a čím jste jeli, a ukládat to do vašeho cloudu. GPS se zapíná jen cestou.</div><div class="row wrap"><button class="btn pri" data-fon>${ic("pin")}Zapnout sledování</button><button class="chip" data-foff>Teď ne</button></div></div>` : "";
+/* ---- kde jsem teď: v telefonu živě ze sledování, jinak podle posledního záznamu v historii */
+const wall = () => Date.now() / 1000 - new Date().getTimezoneOffset() * 60;
+const atTime = w => { const d = Math.floor(w / DAY), t = today(); return d === t ? hm(w) : d === t - 1 ? "včera " + hm(w) : fmt(d * DAY, D.short) + " " + hm(w); };
+function lastSeen() {
+  let r = null; for (const [, s] of S.days) if (!s.photoOnly) for (const v of s.v) if (!r || v.e >= r.w) r = {la: v.la, lo: v.lo, w: v.e, p: S.places[v.p]};
+  return r;
+}
+const goToday = guard(async () => { if (S.state.follow?.on) await loadAll(); goDay(today(), wall()); });
+function nowCard(main) {
+  const box = $(".nowbox", main), seen = lastSeen(); let map = null, dot = null, dead = false, asked = "";
+  async function draw() {
+    if (document.hidden) return;
+    const live = PHONE && S.state.follow?.on ? await api("now").catch(() => null) : null, x = live || seen;
+    if (dead || !x) return;
+    let p = x.p || null; if (!p) { let bd = .12; for (const q of S.places) { const k = geoDist(x.la, x.lo, q.la, q.lo); if (k < bd) { bd = k; p = q; } } }
+    const w = wall(), fresh = w - x.w < 45 * 60, vis = p?.vis[p.vis.length - 1], since = !x.go && vis && x.w - vis.e < 3600 ? vis.s : null;
+    const extra = S.names.get(`${x.la.toFixed(4)},${x.lo.toFixed(4)}`), name = p ? pname(p) : extra ? extra.name || extra.addr : "Místo bez názvu";
+    $(".nt", box).textContent = fresh ? "Nyní se nacházíte" : "Naposledy zaznamenáno";
+    $(".nn", box).textContent = x.go ? "Na cestě" : name;
+    $(".ns", box).textContent = [x.go ? (p ? "poblízku: " + pname(p) : "") : p ? paddr(p) : "", since != null ? `od ${atTime(since).replace("včera", "včerejška,")}${fresh && w - since > 300 ? ` (${dur(w - since)})` : ""}` : "", fresh ? "" : atTime(x.w)].filter(Boolean).join(" · ");
+    box.hidden = false;
+    if (!map) { map = newMap($(".map", box), {zoomControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false}); dot = L.marker([x.la, x.lo], {icon: divIcon('<div class="me"></div>', 20), interactive: false, keyboard: false}).addTo(map); map.setView([x.la, x.lo], 15, {animate: false}); }
+    dot.setLatLng([x.la, x.lo]); map.panTo([x.la, x.lo]);
+    /* nové místo bez adresy: zjistit ji jednou, ale ne za jízdy */
+    const key = p ? p.key : `${x.la.toFixed(4)},${x.lo.toFixed(4)}`;
+    if (!x.go && name === "Místo bez názvu" && S.state.names && !S.state.demo && asked !== key) { asked = key; api("address", {key, la: x.la, lo: x.lo}).then(r => { named(key, x.la, x.lo, r.addr); draw(); }).catch(() => {}); }
+  }
+  box.onclick = () => S.state.follow?.on || !seen ? goToday() : goDay(Math.floor((seen.w - 1) / DAY), seen.w - 1);
+  draw(); const timer = setInterval(draw, 30000);
+  stopPage = () => { dead = true; clearInterval(timer); map?.remove(); };
+}
 function homePage(main) {
   if (!S.days.size && !S.photos.length) return emptyPage(main, "Domů");
   const now = today(); S.seed ??= now;
@@ -112,6 +143,7 @@ function homePage(main) {
   const spots = trips().filter(x => x.b < now).map(x => x.f.p).concat(S.places.filter(p => p !== S.home && p.ty !== "WORK" && away(p) > 15)), spot = S.state.wiki && !S.state.demo && spots.length ? spots[Math.floor(R() * spots.length)] : null;
   main.innerHTML = `<div class="row"><div class="grow"><h1>Domů</h1><span class="muted hdate">${Cap(fmt(now * DAY, D.long))}</span></div><button class="btn" data-mix>${ic("mix")}Zamíchat</button></div>
   <div class="scroll home">
+    <button class="card nowbox" hidden><span class="map"></span><span class="grow"><span class="muted nt"></span><b class="nn"></b><span class="muted ns"></span></span></button>
     ${followHint()}${questionCards()}
     ${otd.length ? `<h2>${otd.some(m => m.kind === "otd") ? "Tento den v historii" : "Tenhle týden v historii"}</h2><div class="mrow">${otd.map(memCard).join("")}</div>` : ""}
     ${fc.length ? `<h2>Víte, že…</h2><div class="facts">${fc.map((f, i) => `<button class="card fact" data-f="${i}"><span class="dot">${ic(f.icon)}</span><span>${f.text}</span></button>`).join("")}<div class="card wiki" hidden></div></div>` : ""}
@@ -119,7 +151,7 @@ function homePage(main) {
     ${t.days ? `<h2>Rok ${y} zatím</h2><div class="tiles">${[["Ujeto a ujito", km(t.km)], ["Dnů se záznamem", nf(t.days)], ["Nových míst", nf(t.fresh)], ["Fotek a videí", nf(t.photos)]].map(([n, v]) => `<button class="card stat" data-yr><b>${v}</b><span>${n}</span></button>`).join("")}</div>` : ""}
     ${!otd.length && !mem.length ? `<p class="muted">Vzpomínky se tu začnou objevovat, až bude historie nebo fotky starší než měsíc a půl.</p>` : ""}</div>`;
   const box = $(".home", main); box.scrollTop = S.homeY || 0; box.onscroll = () => S.homeY = box.scrollTop;
-  bindQuestions(main); const fh = $("[data-fon]", main); if (fh) { fh.onclick = turnOn; $("[data-foff]", main).onclick = guard(async () => { S.state.hint = false; await api("set", {hint: false}); go("home"); }); }
+  nowCard(main); bindQuestions(main); const fh = $("[data-fon]", main); if (fh) { fh.onclick = turnOn; $("[data-foff]", main).onclick = guard(async () => { S.state.hint = false; await api("set", {hint: false}); go("home"); }); }
   $$(".mem img", main).forEach(i => i.onerror = () => i.remove());
   $("[data-mix]", main).onclick = () => { S.seed = (S.seed * 31 + 17) % 1e9; go("home"); };
   $$("[data-mem]", main).forEach(b => b.onclick = () => story(all, +b.dataset.mem));

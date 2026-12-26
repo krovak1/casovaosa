@@ -1,5 +1,9 @@
 # Změny
 
+## 1.2.1
+- Domů: karta „Nyní se nacházíte“ s malou mapou, v telefonu živě ze sledování
+- Den po dni: tlačítko Dnes
+
 ## 1.2.0
 - Telefon umí polohu zapisovat sám na pozadí: pobyty, cesty i čím jste jeli. GPS se zapíná jen cestou, na místě hlídá pohyb úsporné čidlo
 - Zapsané dny se samy ukládají do cloudu

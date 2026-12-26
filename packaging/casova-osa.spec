@@ -1,5 +1,5 @@
 Name:           casova-osa
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Časová osa – historie polohy den po dni
 License:        GPL-3.0-or-later AND BSD-2-Clause
@@ -32,7 +32,7 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 update-desktop-database -q 2>/dev/null || :
 
 %changelog
-* Fri Dec 25 2026 Marek Chromý <marekchromy@seznam.cz> - 1.2.0-1
+* Sat Dec 26 2026 Marek Chromý <marekchromy@seznam.cz> - 1.2.1-1
 - Fotky jsou vidět hned po nalezení
 
 * Thu Dec 24 2026 Marek Chromý <marekchromy@seznam.cz> - 1.0.1-1
