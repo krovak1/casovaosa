@@ -376,17 +376,37 @@ function photosPage(main) {
 }
 
 /* ---------------------------------------------------------------- cloud */
+/* výchozí cloud: tam se databáze ukládá sama, stejně jako v AudioForge a Kinosálu */
+const mainCloud = () => S.state.cloud[S.state.autosync]?.on ? S.state.autosync : "";
+const dbFolder = k => browse(k, "", {db: true, title: "Složka pro databázi", use: "Použít tuto složku", root: "Použít kořenovou složku", pick: async path => { await api("dbdir", {src: k, path}); await follow(await api("sync", {src: k})); }});
+const setMain = async k => { await api("set", {autosync: k}); S.state.autosync = k; if (k !== "off") await follow(await api("sync", {src: k})); if ($("#modal").hidden) go(S.page); };
+function pickMain(k) {
+  if (k === "off" || S.state.cloud[k].on) return setMain(k);
+  if (k === "dav") return davLogin(() => setMain(k));
+  return api("login", {src: k}).then(follow).then(() => { if (S.state.cloud[k].on) return setMain(k); });
+}
+function mainCard() {
+  const st = S.state, k = mainCloud(), c = st.cloud[k];
+  return `<section class="card"><h2>Výchozí cloud</h2><p class="muted" style="margin-top:0">Sem se databáze polohy ukládá sama po každé změně. Na počítači i v telefonu vyberte stejný.</p>
+    <div class="row wrap">${Object.entries(st.cloud).map(([i, x]) => `<button class="chip ${i === k ? "on" : ""}" data-mc="${i}">${x.title}</button>`).join("")}<button class="chip ${k ? "" : "on"}" data-mc="off">Vypnuto</button></div>
+    ${c ? `<div class="kv"><span class="grow full">Složka: <b>/${esc(c.dir)}</b><br><span class="muted">${esc(c.user || "")}</span></span><button class="btn" data-md>${ic("folder")}Vybrat složku</button><button class="btn" data-ms>${ic("sync")}Synchronizovat</button></div>` : ""}</section>`;
+}
+function bindMain(main) {
+  $$("[data-mc]", main).forEach(b => b.onclick = guard(() => pickMain(b.dataset.mc)));
+  const d = $("[data-md]", main), s = $("[data-ms]", main);
+  if (d) d.onclick = () => dbFolder(mainCloud()); if (s) s.onclick = guard(async () => follow(await api("sync", {src: mainCloud()})));
+}
 function cloudPage(main) {
   const st = S.state, n = k => st.counts[k] || 0, L_ = st.local;
   const ago = t => t ? fmt(t - new Date(t * 1000).getTimezoneOffset() * 60, {k: "ago", o: {day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit"}}) : "zatím ne";
-  const AUTO = [["", "Vypnuto"], ...Object.entries(st.cloud).filter(([, c]) => c.on).map(([k, c]) => [k, c.title])], auto = AUTO.some(a => a[0] === st.autosync) ? st.autosync : "";
+  const def = mainCloud();
   const cnt = k => n(k) ? `<br><span class="muted">${pl(n(k), "fotka", "fotky", "fotek")}</span>` : "";
-  const card = (k, c) => `<section class="card" data-src="${k}"><div class="svc">${tile(k === "dav" ? "server" : "cloud")}<div class="grow"><b>${c.title}</b><span class="muted">${c.on ? esc(c.user || "připojeno") : k === "dav" ? "Nextcloud, NAS nebo jiný server" : "nepřipojeno"}</span></div>${c.on ? '<button class="btn" data-out>Odpojit</button>' : '<button class="btn pri" data-in>Připojit</button>'}</div>
+  const card = (k, c) => `<section class="card" data-src="${k}"><div class="svc">${tile(k === "dav" ? "server" : "cloud")}<div class="grow"><b>${c.title}${k === def ? ' <span class="tag">výchozí</span>' : ""}</b><span class="muted">${c.on ? esc(c.user || "připojeno") : k === "dav" ? "Nextcloud, NAS nebo jiný server" : "nepřipojeno"}</span></div>${c.on ? '<button class="btn" data-out>Odpojit</button>' : '<button class="btn pri" data-in>Připojit</button>'}</div>
     ${c.on ? `<div class="kv"><span class="grow full">Databáze: <b>/${esc(c.dir)}</b><br><span class="muted">synchronizováno: ${ago(c.last)}</span></span><button class="btn" data-dir>${ic("folder")}Vybrat složku</button><button class="btn" data-sync>${ic("sync")}Synchronizovat</button></div>
     ${c.photos ? `<div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[k] != null ? "/" + st.folders[k] : n(k) ? "seznam z jiného zařízení" : "složka nevybrána")}</b>${cnt(k)}</span>${st.folders[k] != null ? `<button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}<button class="btn" data-pick>${ic("folder")}Vybrat složku</button></div>` : ""}` : `<div class="muted">${k === "dav" ? "Jen pro databázi, fotky zůstávají na OneDrivu a pCloudu." : "Přihlásíte se v prohlížeči. Aplikace heslo nikdy neuvidí."}</div>${PHONE && k !== "dav" ? `<div class="kv" style="margin-top:10px"><span class="grow muted">Když to přes prohlížeč nevyjde</span><button class="btn" data-app>Přihlásit v aplikaci</button></div>` : ""}`}</section>`;
   main.innerHTML = `<h1>Cloud</h1><div class="scroll"><div class="cards">
     <section class="card wide"><div class="svc">${tile("db")}<div class="grow"><b>Databáze ve vašem cloudu</b><span class="muted">Celá historie je v souboru casovaosa.db. Počítač i telefon ho čtou ze stejné složky a změny se sloučí.</span></div></div>
-      <div class="kv"><span class="grow">Synchronizovat samo po každé změně</span>${ddHtml("auto", AUTO, auto, "Synchronizovat samo")}</div></section>
+      <div class="kv"><span class="grow">Výchozí cloud, kam se ukládá sama: <b>${def ? st.cloud[def].title : "vypnuto"}</b></span><button class="btn" data-chg>${ic("gear")}Změnit</button></div></section>
     ${Object.entries(st.cloud).map(([k, c]) => card(k, c)).join("")}
     <section class="card" data-src="${L_.key}"><div class="svc">${tile(L_.key === "phone" ? "phone" : "disk")}<div class="grow"><b>${L_.title}</b><span class="muted">${L_.sub}</span></div></div><div class="kv"><span class="grow">Fotky: <b>${esc(st.folders[L_.key] ?? (L_.key === "phone" ? "nenačteny" : "složka nevybrána"))}</b>${cnt(L_.key)}</span>${st.folders[L_.key] != null ? `<button class="btn" data-un>Odebrat</button><button class="btn" data-re>${ic("sync")}Aktualizovat</button>` : ""}${L_.key === "phone" && st.folders.phone != null ? "" : `<button class="btn" data-pick>${ic(L_.key === "phone" ? "image" : "folder")}${L_.key === "phone" ? "Načíst fotky" : "Vybrat složku"}</button>`}</div></section></div></div>`;
   const re = async () => { await loadAll(); go("cloud"); };
@@ -396,14 +416,14 @@ function cloudPage(main) {
     on("sync", async () => follow(await api("sync", {src: k}))); on("re", async () => follow(await api("scan", {src: k, path: st.folders[k]})));
     on("un", async () => { await api("unscan", {src: k}); await re(); });
     on("pick", async () => k === L_.key ? follow(await api("scan", {src: k})) : browse(k, "", {title: "Složka s fotkami", use: "Použít tuto složku", root: "Použít celý disk", pick: async path => follow(await api("scan", {src: k, path}))}));
-    on("dir", async () => browse(k, "", {db: true, title: "Složka pro databázi", use: "Použít tuto složku", root: "Použít kořenovou složku", pick: async path => { await api("dbdir", {src: k, path}); await follow(await api("sync", {src: k})); }}));
+    on("dir", async () => dbFolder(k));
   });
-  bindDd(main, "auto", AUTO, guard(async v => { await api("set", {autosync: v}); S.state.autosync = v; }));
+  $("[data-chg]", main).onclick = () => go("settings");
 }
-function davLogin() {
+function davLogin(then) {
   const m = modal(`<form class="dlg" role="dialog"><h2 style="margin:0">Připojit server</h2><label>Adresa WebDAV<input type="text" name="u" required inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://server/remote.php/dav/files/uzivatel"></label><label>Jméno<input type="text" name="n" autocapitalize="off" spellcheck="false" autocomplete="off"></label><label>Heslo<input type="password" name="p" autocomplete="off"></label><span class="muted">U Nextcloudu si v Nastavení › Zabezpečení vytvořte heslo aplikace.</span><div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-n>Zrušit</button><button class="btn pri">Připojit</button></div></form>`), f = $("form", m);
   $("[data-n]", m).onclick = closeModal; f.u.focus();
-  f.onsubmit = guard(async e => { e.preventDefault(); const r = await api("login", {src: "dav", url: f.u.value, user: f.n.value, password: f.p.value}); await follow(r); });
+  f.onsubmit = guard(async e => { e.preventDefault(); const r = await api("login", {src: "dav", url: f.u.value, user: f.n.value, password: f.p.value}); await follow(r); if (then && S.state.cloud.dav.on) await then(); });
 }
 /* Procházení složek v cloudu: pro fotky i pro databázi, tam jde složku i založit. */
 async function browse(src, start, o) {
@@ -430,7 +450,7 @@ async function browse(src, start, o) {
 /* ---------------------------------------------------------------- nastavení */
 function settingsPage(main) {
   const st = S.state, d = [...S.days.keys()];
-  main.innerHTML = `<h1>Nastavení</h1><div class="scroll"><div class="cards">${followCard()}
+  main.innerHTML = `<h1>Nastavení</h1><div class="scroll"><div class="cards">${followCard()}${mainCard()}
     <section class="card"><h2>Historie polohy</h2><p class="muted" style="margin-top:0">${d.length ? `${st.demo ? "Ukázková data" : pl(d.length, "den", "dny", "dnů")} od ${fmt(Math.min(...d) * DAY, D.short)} do ${fmt(Math.max(...d) * DAY, D.short)}.` : "Zatím nic není načteno."}</p>
       <ol class="steps"><li>${PHONE ? "" : "V telefonu: "}Nastavení › Poloha › Služby určování polohy › Časová osa › Exportovat data.</li><li>Soubor Timeline.json ${PHONE ? "" : "přeneste do počítače a "}načtěte${PHONE ? " tady" : " ho"}.</li><li>Příště stačí načíst nový export, sloučí se s tím, co už tu je i co zapsal telefon, a nic se nezdvojí.</li></ol><p class="muted">Umí i starší exporty Takeout, trasy GPX a zálohu .db. Jde vybrat víc souborů najednou.</p><button class="btn pri" data-i>${ic("plus")}Načíst soubory</button>${PHONE ? ` <button class="btn" data-loc>${ic("gear")}Nastavení polohy</button>` : ""}</section>
     <section class="card"><h2>Vzhled</h2><div class="row">${[["dark", "Tmavý"], ["light", "Světlý"], ["mussel", "Mušle"]].map(([k, n]) => `<button class="chip ${st.theme === k ? "on" : ""}" data-th="${k}">${n}</button>`).join("")}</div></section>
@@ -438,7 +458,7 @@ function settingsPage(main) {
     <section class="card"><h2>Zajímavosti na Domů</h2><div class="row"><button class="chip ${st.wiki ? "on" : ""}" data-wi="1">I z Wikipedie</button><button class="chip ${st.wiki ? "" : "on"}" data-wi="">Jen z mých dat</button></div><p class="muted" style="margin-bottom:0">Wikipedie dostane přibližnou polohu jednoho místa, které jste navštívili, nikdy domova ani práce.</p></section>
     <section class="card"><h2>Záloha a data</h2><div class="kv"><span class="grow">Uložit celou databázi do souboru</span><button class="btn" data-e>${ic("save")}Zálohovat</button></div><div class="kv" style="padding-bottom:0"><span class="grow">Smazat všechna data v ${PHONE ? "tomto telefonu" : "tomto počítači"}<br><span class="muted">Soubor v cloudu ani fotky se nesmažou.</span></span><button class="btn bad" data-w>${ic("trash")}Smazat</button></div></section>
     <section class="card"><h2>Soukromí</h2><p style="margin:0">Historie je uložená jen ${PHONE ? "v tomto telefonu" : "v tomto počítači"}, a pokud chcete, ve vašem cloudu. Aplikace nepoužívá žádné služby Google. OpenStreetMap dostává žádosti o výřezy mapy, a pokud se doplňují názvy míst, tak i souřadnice míst bez názvu. Když opravujete místo, dostane jeho souřadnice i služba Overpass, která nad OpenStreetMap hledá podniky v okolí. Kvůli zajímavostem na Domů se posílá Wikipedii přibližná poloha navštíveného místa. Časy ani jména nikdy.</p></section></div></div>`;
-  bindFollow(main);
+  bindFollow(main); bindMain(main);
   $("[data-i]", main).onclick = importFiles;
   const lo = $("[data-loc]", main); if (lo) lo.onclick = guard(() => api("open", {to: "location"}));
   $$("[data-th]", main).forEach(b => b.onclick = guard(async () => { await api("set", {theme: b.dataset.th}); S.state.theme = document.documentElement.dataset.theme = b.dataset.th; go("settings"); }));

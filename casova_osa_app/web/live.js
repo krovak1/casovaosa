@@ -13,7 +13,7 @@ function followCard() {
   const row = (ok, t) => `<div class="kv chk ${ok ? "ok" : ""}">${ic(ok ? "check" : "x")}<span class="grow">${t}</span></div>`;
   return `<section class="card"><h2>Sledování polohy</h2><div class="row"><button class="chip ${f.on ? "on" : ""}" data-fo="1">Zapnuto</button><button class="chip ${f.on ? "" : "on"}" data-fo="">Vypnuto</button></div>
     ${f.on ? `<div style="margin-top:8px">${row(f.run, f.run ? "Běží na pozadí" : "Neběží, otevřete aplikaci znovu")}${row(f.gps, "Určování polohy v telefonu")}${row(f.always, "Povolení „Povolit vždy“")}${row(f.steps, "Rozpoznání chůze podle kroků")}${row(f.battery, "Bez omezení baterie na pozadí")}</div>${f.always && f.battery && f.steps ? "" : `<button class="btn" data-fp style="margin-top:8px">Doplnit povolení</button>`}` : ""}
-    <p class="muted" style="margin-bottom:0">Na místě hlídá pohyb úsporné čidlo a GPS je vypnutá, zapíná se jen cestou. Zapsané dny se ukládají do cloudu na wi-fi po třech hodinách, bez wi-fi jednou denně.${S.state.autosync ? "" : " <b>Automatické ukládání do cloudu je teď vypnuté, zapnete ho v části Cloud.</b>"}</p></section>`;
+    <p class="muted" style="margin-bottom:0">Na místě hlídá pohyb úsporné čidlo a GPS je vypnutá, zapíná se jen cestou. Zapsané dny se ukládají do cloudu na wi-fi po třech hodinách, bez wi-fi jednou denně.${mainCloud() ? "" : " <b>Výchozí cloud je teď vypnutý, vyberte ho níže.</b>"}</p></section>`;
 }
 function bindFollow(main) {
   $$("[data-fo]", main).forEach(b => b.onclick = guard(async () => { if (b.dataset.fo) { if (!S.state.follow.on) await turnOn(); } else { S.state.follow = await api("follow", {on: false}); go("settings"); } }));

@@ -358,6 +358,23 @@ def test_cloud():
         time.sleep(.01)
     a.svc["pc"].photos = orig
     assert a.job["error"] == "výpadek" and a.do_state({})["folders"]["pc"] == "Obrázky" and len(a.db.photos()) == keep
+    # výchozí cloud: první připojený se nastaví sám, další už ne, a po změně se ukládá do vybraného
+    w = core("w.db")
+    w.autosync, calls = lambda d=0: calls.append(config.load()["autosync"]), []
+    config.update(autosync="")
+    for sid in ("dav", "pc"):
+        w.svc[sid].login = lambda *x: None
+        wait(w, w.do_login({"src": sid}))
+    assert config.load()["autosync"] == "dav" and calls == ["dav"], calls
+    w.do_set({"autosync": "pc"})
+    assert calls == ["dav", "pc"]
+    w.do_set({"autosync": "off"})
+    wait(w, w.do_login({"src": "pc"}))
+    assert config.load()["autosync"] == "off", "vypnuté se samo nezapne"
+    del w.autosync
+    w.autosync()
+    assert w.timer is None
+    config.update(autosync="")
     # velký soubor jde po částech
     big = os.urandom(12_000_000)
     b.svc["od"].upload("X/Y", "big.db", big)

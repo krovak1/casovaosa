@@ -25,7 +25,8 @@ else:
 for _d in (DATA, CONF, CACHE):
     _d.mkdir(parents=True, exist_ok=True)
 
-DEFAULTS = {"theme": "dark", "dirs": {}, "autosync": "", "folders": {}, "names": True, "wiki": True}
+DEFAULTS = {"theme": "dark", "dirs": {}, "autosync": "",      # výchozí cloud: "" = ještě nevybraný, "off" = vypnuto
+            "folders": {}, "names": True, "wiki": True}
 _lock = threading.RLock()
 
 

@@ -3,6 +3,7 @@
 ## 1.2.1
 - Domů: karta „Nyní se nacházíte“ s malou mapou, v telefonu živě ze sledování
 - Den po dni: tlačítko Dnes
+- Nastavení: Výchozí cloud (OneDrive, pCloud, WebDAV), kam se databáze polohy ukládá sama, stejně jako v AudioForge a Kinosálu
 
 ## 1.2.0
 - Telefon umí polohu zapisovat sám na pozadí: pobyty, cesty i čím jste jeli. GPS se zapíná jen cestou, na místě hlídá pohyb úsporné čidlo

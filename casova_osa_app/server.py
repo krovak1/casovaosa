@@ -64,7 +64,7 @@ class Core:
     def autosync(self, delay=4):
         """Po změně se databáze sama uloží do vybraného cloudu."""
         sid = config.load().get("autosync")
-        if not sid or not self.svc[sid].logged() or self.db.get("demo"):
+        if sid not in self.svc or not self.svc[sid].logged() or self.db.get("demo"):
             return
         if self.timer:
             self.timer.cancel()
@@ -310,6 +310,9 @@ class Core:
                 s.login(a.get("url", ""), a.get("user", ""), a.get("password", ""))
             else:
                 s.login(self.open_url, self.cancel)
+            if not config.load()["autosync"]:               # první připojený cloud je výchozí, dokud si uživatel nevybere jiný
+                config.update(autosync=a["src"])
+                self.autosync(5)
             return f"{s.title} je připojený."
         return {"job": self.start("login", go)}
 
@@ -348,7 +351,7 @@ class Core:
     def do_set(self, a):
         config.update(**{k: a[k] for k in ("theme", "autosync", "names", "wiki") if k in a})
         if a.get("autosync"):
-            self.autosync(1)
+            self.autosync(2)
 
     def do_dbdir(self, a):
         """Jiná složka pro databázi: na nové místo se uloží celá, soubor na starém místě zůstane."""
