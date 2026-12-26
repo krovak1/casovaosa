@@ -222,7 +222,7 @@ class Fake(BaseHTTPRequestHandler):
             return self.js({"result": 0})
         if m == "stat":
             f = a["path"].strip("/")
-            return self.js({"result": 0, "metadata": {"fileid": f, "hash": self.files[f][1]}} if f in self.files else {"result": 2055, "error": "not found"})
+            return self.js({"result": 0, "metadata": {"fileid": f, "hash": 2 ** 64 - 1 - int(self.files[f][1].strip("v"))}} if f in self.files else {"result": 2055, "error": "not found"})
         if m == "getfilelink":
             return self.js({"result": 0, "hosts": [host[7:]], "path": "/dl/" + urllib.parse.quote(a["fileid"])})
         if m == "getthumb":
@@ -231,7 +231,7 @@ class Fake(BaseHTTPRequestHandler):
                 return self.js({"result": 1015, "error": "Invalid thumb size"})
             return self.raw(b"\xff\xd8\xffpc", "image/jpeg")
         if m == "listfolder":
-            return self.js({"result": 0, "metadata": {"contents": [{"isfolder": True, "name": "2024", "contents": [{"fileid": "foto", "name": "DSC2.jpg", "category": 1, "hash": 5}]}, {"fileid": "nic", "name": "b.pdf", "category": 4}]}})
+            return self.js({"result": 0, "metadata": {"contents": [{"isfolder": True, "name": "2024", "contents": [{"fileid": "foto", "name": "DSC2.jpg", "hash": 18446744073709551557, "category": 1}]}, {"fileid": "nic", "name": "b.pdf", "category": 4}]}})
         return self.js({"result": 1, "error": m})
 
     def dav(self, p, body):

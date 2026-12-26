@@ -5,7 +5,7 @@ import sys
 import threading
 from pathlib import Path
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 APP = "Časová osa"
 SLUG = "casova-osa"
 REPO = "https://github.com/krovak1/casovaosa"

@@ -1,5 +1,8 @@
 # Změny
 
+## 1.2.2
+- Android: databáze i fotky z pCloudu fungují, dřív to končilo chybou „Neplatná hodnota“
+
 ## 1.2.1
 - Domů: karta „Nyní se nacházíte“ s malou mapou, v telefonu živě ze sledování
 - Den po dni: tlačítko Dnes
